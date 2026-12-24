@@ -1,0 +1,170 @@
+from __future__ import annotations
+
+import unittest
+from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
+
+from peripheral_battery_manager.drivers.known_hid import create_known_hid_registry
+from peripheral_battery_manager.drivers.windows_hid_source import WindowsHIDSource
+from peripheral_battery_manager.drivers.windows_bluetooth import build_bluetooth_results
+from peripheral_battery_manager.identity import bluetooth_identity
+from peripheral_battery_manager.models import ConnectionState, ConnectionType, DeviceKind
+from peripheral_battery_manager.ui.dashboard import history_statistics
+
+
+class BatteryEstimationUnknownChargingStateTests(unittest.TestCase):
+    @staticmethod
+    def _samples(levels, *, state="unknown", interval_minutes=10):
+        start = datetime(2026, 12, 2, 8, tzinfo=timezone.utc)
+        return tuple(
+            SimpleNamespace(
+                observed_at=start + timedelta(minutes=interval_minutes * index),
+                level=int(level), charging_state=state, endpoint_id="endpoint-bt",
+            )
+            for index, level in enumerate(levels)
+        )
+
+    def test_unknown_charging_state_can_use_reliable_sustained_decline(self):
+        stats = history_statistics(self._samples([90, 89, 88, 87, 86, 85]))
+        self.assertIsNotNone(stats["drain_per_hour"])
+        self.assertGreater(stats["drain_per_hour"], 0)
+        self.assertIsNone(stats["hours_remaining"])  # six points are not enough for an ETA
+        self.assertEqual(stats["discharge_samples"], 6)
+
+    def test_unknown_state_recent_monotonic_rise_suppresses_eta(self):
+        # Older discharge followed by a recent three-step rise is consistent
+        # with the device having entered charging while Windows hides the state.
+        stats = history_statistics(self._samples([85, 84, 83, 82, 83, 84, 85]))
+        self.assertEqual(stats["rate_direction"], "charge")
+        self.assertTrue(stats["charging_inferred"])
+        self.assertIsNone(stats["charge_per_hour"])  # too few observations in the inferred run
+        self.assertIsNone(stats["hours_to_full"])
+        self.assertIsNone(stats["drain_per_hour"])
+        self.assertIsNone(stats["hours_remaining"])
+
+    def test_explicit_charging_or_full_latest_reading_suppresses_eta(self):
+        samples = list(self._samples([90, 89, 88, 87, 86, 85]))
+        samples[-1] = SimpleNamespace(
+            observed_at=samples[-1].observed_at,
+            level=samples[-1].level,
+            charging_state="charging",
+            endpoint_id=samples[-1].endpoint_id,
+        )
+        stats = history_statistics(samples)
+        self.assertIsNone(stats["drain_per_hour"])
+        self.assertIsNone(stats["hours_remaining"])
+
+    def test_unknown_samples_can_join_a_known_discharge_session(self):
+        samples = list(self._samples([90, 89, 88, 87, 86, 85]))
+        samples[0] = SimpleNamespace(
+            observed_at=samples[0].observed_at,
+            level=samples[0].level,
+            charging_state="discharging",
+            endpoint_id=samples[0].endpoint_id,
+        )
+        stats = history_statistics(samples)
+        self.assertIsNotNone(stats["drain_per_hour"])
+
+
+class BluetoothAudioClassificationTests(unittest.TestCase):
+    def test_common_earbud_names_are_classified_as_earbuds(self):
+        for name in (
+            "Sony WF-1000XM5", "Samsung Galaxy Buds2 Pro", "HONOR Earbuds X5",
+            "OnePlus Buds Pro 2", "OPPO Enco Air3", "EarFun Air Pro 3",
+        ):
+            with self.subTest(name=name):
+                identity = bluetooth_identity(name)
+                self.assertIsNotNone(identity)
+                self.assertEqual(identity.kind, DeviceKind.EARBUDS)
+
+    def test_windows_hands_free_audio_profile_avoids_other_category(self):
+        identity = bluetooth_identity("Bluetooth Audio 72", audio_profile=True)
+        self.assertIsNotNone(identity)
+        self.assertEqual(identity.kind, DeviceKind.HEADSET)
+
+    def test_hands_free_metadata_is_applied_by_bluetooth_discovery(self):
+        results = build_bluetooth_results({
+            "audio-device": [{
+                "name": "Bluetooth Audio 72", "connected": True, "battery": 60,
+                "is_hfp": True, "class": "System",
+            }],
+        })
+        self.assertEqual(len(results), 1)
+        self.assertEqual(results[0].device.kind, DeviceKind.HEADSET)
+
+    def test_generic_phone_friendly_name_is_classified_as_phone(self):
+        identity = bluetooth_identity("My Phone")
+        self.assertIsNotNone(identity)
+        self.assertEqual(identity.kind, DeviceKind.PHONE)
+
+    def test_non_audio_unknown_stays_other(self):
+        identity = bluetooth_identity("Unidentified Bluetooth Peripheral")
+        self.assertIsNotNone(identity)
+        self.assertEqual(identity.kind, DeviceKind.OTHER)
+
+
+class USBHIDDiscoveryTests(unittest.TestCase):
+    class FakeHID:
+        def __init__(self, entries):
+            self.entries = entries
+
+        def enumerate(self):
+            return list(self.entries)
+
+    @staticmethod
+    def _entry(**overrides):
+        item = {
+            "path": b"\\\\?\\HID#VID_1234&PID_5678&MI_00#7&TEST&0&0000",
+            "vendor_id": 0x1234,
+            "product_id": 0x5678,
+            "interface_number": 0,
+            "usage_page": 0x01,
+            "usage": 0x02,
+            "bus_type": 0x01,
+            "product_string": "Contoso USB Mouse",
+            "manufacturer_string": "Contoso",
+            "serial_number": "MOUSE-001",
+        }
+        item.update(overrides)
+        return item
+
+    def test_usb_hid_mouse_is_discovered_without_querying_battery_reports(self):
+        fake = self.FakeHID([self._entry()])
+        source = WindowsHIDSource(create_known_hid_registry(), hid_module=fake)
+        batch = source.scan()
+        self.assertTrue(batch.complete)
+        self.assertEqual(len(batch.results), 1)
+        result = batch.results[0]
+        self.assertEqual(result.device.kind, DeviceKind.MOUSE)
+        self.assertEqual(result.endpoint.connection_type, ConnectionType.USB)
+        self.assertEqual(result.connection_state, ConnectionState.CONNECTED)
+        self.assertIsNone(result.observation)
+        self.assertIn("no battery/feature reports were read", result.state_evidence)
+
+    def test_wireless_receiver_names_are_not_misreported_as_wired_peripherals(self):
+        fake = self.FakeHID([self._entry(product_string="Contoso Wireless Receiver")])
+        source = WindowsHIDSource(create_known_hid_registry(), hid_module=fake)
+        batch = source.scan()
+        self.assertTrue(batch.complete)
+        self.assertEqual(batch.results, ())
+
+    def test_known_wireless_receiver_vid_pid_is_not_duplicated_as_usb_wired(self):
+        fake = self.FakeHID([self._entry(
+            vendor_id=0x373B, product_id=0x1216, product_string="VXE R1 NK",
+            serial_number="VXE-RECEIVER",
+        )])
+        source = WindowsHIDSource(create_known_hid_registry(), hid_module=fake)
+        batch = source.scan()
+        self.assertTrue(batch.complete)
+        self.assertEqual(batch.results, ())
+
+    def test_non_usb_hid_bus_is_not_classified_as_wired(self):
+        fake = self.FakeHID([self._entry(bus_type=0x02)])
+        source = WindowsHIDSource(create_known_hid_registry(), hid_module=fake)
+        batch = source.scan()
+        self.assertTrue(batch.complete)
+        self.assertEqual(batch.results, ())
+
+
+if __name__ == "__main__":
+    unittest.main()

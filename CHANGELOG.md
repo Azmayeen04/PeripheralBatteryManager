@@ -1,0 +1,49 @@
+# Changelog
+
+Notable user-facing changes. Older development history is omitted; this file records the stable 1.0 series.
+
+## 1.0.7 — Conservative estimates and simplified Usage
+
+- Battery rates use contiguous, same-endpoint observations and robust trend fitting. ETAs and learned profiles require stronger evidence; uncertain forecasts are withheld.
+- Charging time-to-target requires evidence near the target to avoid extrapolating a low-charge rate through charge taper.
+- Usage is simplified to **Active**, **Idle** and **Sleep**. Lock and screen-off periods count as Idle; uncertain periods remain coverage gaps.
+- Improved Windows input-clock and display-state handling, Usage interval boundaries and the v7-to-v8 database migration.
+- No new runtime dependency, polling worker, timer, browser extension or global input hook.
+- Automated tests and source compilation passed in the development container. Native Windows build, installation and real-world validation remain pending.
+
+## 1.0.6 — Usage and performance diagnostics
+
+- Added Windows session lock notifications and improved Idle classification safeguards.
+- Added lightweight CPU, memory and process-I/O sampling to the existing maintenance cycle.
+- Kept detailed performance diagnostics opt-in and avoided adding workers or timers.
+
+## 1.0.5 — High-DPI history charts
+
+- Fixed Battery History and Device Details Y-axis spacing at high display scaling.
+- Improved chart text measurement and regression coverage.
+
+## 1.0.4 — Windows build compatibility
+
+- Fixed PyWinRT dependency resolution for Python 3.14 and pinned compatible Windows media-control packages.
+- Added build-time package consistency and import checks.
+
+## 1.0.3 — History, Usage and navigation fixes
+
+- Improved long-range Battery History for sparse data and prevented charts from inventing readings across gaps.
+- Added Usage CSV export and clarified Usage chart labels.
+- Fixed compact-sidebar icon clipping and improved Windows media API diagnostics.
+
+## 1.0.2 — Long-range history
+
+- Added 30-day and one-year Battery History ranges with bounded database-side sampling.
+- Expanded Usage details and moved input/media/power-state sampling off the UI thread.
+
+## 1.0.1 — Usage Insights
+
+- Added local Usage Insights, inactivity detection and Windows media-session recognition.
+- Added direction-specific battery rates and persistent estimate profiles.
+
+## 1.0.0 — First stable source baseline
+
+- Established the Dashboard, Battery History, tray experience, notifications and per-user Windows installer.
+- Kept live battery readings separate from restored historical values and preserved user settings/history during upgrades.

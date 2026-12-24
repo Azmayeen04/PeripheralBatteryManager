@@ -1,0 +1,65 @@
+name: PBM regression tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pbm-tests-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  tests:
+    name: Python ${{ matrix.python-version }} · Ubuntu + Xvfb
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ['3.13', '3.14']
+
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Install Xvfb and HID development headers
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes xvfb libhidapi-dev
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: ${{ matrix.python-version }}
+          cache: pip
+          cache-dependency-path: build/requirements-windows.txt
+
+      - name: Install project build/test dependencies
+        run: |
+          python -m pip install --upgrade pip
+          # The Windows-only PyWinRT runtime/projections are installed by the Windows builder;
+          # they are imported lazily and are not required for Linux logic/UI tests.
+          python - <<'PY'
+          from pathlib import Path
+          source = Path("build/requirements-windows.txt")
+          target = Path("/tmp/pbm-ci-requirements.txt")
+          target.write_text("\n".join(
+              line for line in source.read_text(encoding="utf-8").splitlines()
+              if not line.strip().casefold().startswith("winrt-")
+          ) + "\n", encoding="utf-8")
+          PY
+          python -m pip install -r /tmp/pbm-ci-requirements.txt
+
+      - name: Compile Python source
+        run: python -m compileall -q .
+
+      - name: Run regression suite with a virtual display
+        run: xvfb-run -a python -m unittest discover -s tests -v
