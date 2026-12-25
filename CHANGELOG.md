@@ -2,10 +2,11 @@
 
 Notable user-facing changes. Older development history is omitted; this file records the stable 1.0 series.
 
-## 1.0.8 — Diagnostic capture timing correction
+## 1.0.8 — Diagnostic capture timing correction and GitHub build pipeline
 
 - Fixed a floating-point deadline boundary that could retain one extra CPU, memory and activity sample after the requested extended-diagnostics duration.
-- Kept capture on the existing maintenance sampler; no new timer, worker or polling was added.
+- Added a GitHub-hosted Windows x64 build that runs only after both Python test jobs pass; the runtime ZIP, build manifest and checksum are uploaded as a short-lived Actions artifact.
+- Kept capture on the existing maintenance sampler; no new application timer, worker or polling was added.
 - No change to normal battery monitoring, device discovery, settings or Usage classification.
 
 ## 1.0.7 — Conservative estimates and simplified Usage

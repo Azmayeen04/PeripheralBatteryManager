@@ -71,3 +71,65 @@ jobs:
           path: unittest-${{ matrix.python-version }}.log
           if-no-files-found: warn
           retention-days: 7
+
+  windows-build:
+    name: Build Windows x64 runtime
+    needs: tests
+    if: github.event_name != 'pull_request'
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Set up 64-bit Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: '3.14.6'
+          architecture: x64
+          cache: pip
+          cache-dependency-path: build/requirements-windows.txt
+
+      - name: Verify Python architecture and Tk
+        shell: pwsh
+        run: |
+          python --version
+          python -c "import struct, tkinter; assert struct.calcsize('P') * 8 == 64; print('64-bit CPython and Tk OK')"
+
+      - name: Build and smoke-test the Windows runtime
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          & .\build\Build_PBM_Windows.ps1
+
+      - name: Generate runtime SHA-256 checksum
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $runtimeZips = @(Get-ChildItem -LiteralPath .\release -Filter 'PeripheralBatteryManager_v*.zip' -File)
+          if ($runtimeZips.Count -ne 1) {
+            throw "Expected exactly one runtime ZIP; found $($runtimeZips.Count)."
+          }
+          $runtimeZip = $runtimeZips[0]
+          $manifestPath = Join-Path $runtimeZip.DirectoryName ($runtimeZip.BaseName + '-build-manifest.json')
+          if (-not (Test-Path -LiteralPath $manifestPath -PathType Leaf)) {
+            throw 'The build manifest is missing.'
+          }
+          $hash = (Get-FileHash -LiteralPath $runtimeZip.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+          $checksumPath = $runtimeZip.FullName + '.sha256'
+          Set-Content -LiteralPath $checksumPath -Value ("$hash  $($runtimeZip.Name)") -Encoding ascii
+          Write-Host "Runtime: $($runtimeZip.Name)"
+          Write-Host "SHA-256: $hash"
+
+      - name: Upload Windows runtime, manifest and checksum
+        uses: actions/upload-artifact@v7
+        with:
+          name: PBM-Windows-x64-${{ github.sha }}
+          path: |
+            release/PeripheralBatteryManager_v*.zip
+            release/PeripheralBatteryManager_v*-build-manifest.json
+            release/PeripheralBatteryManager_v*.zip.sha256
+          if-no-files-found: error
+          retention-days: 14

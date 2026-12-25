@@ -18,25 +18,17 @@ Usage Insights is based primarily on time since the last Windows keyboard or mou
 
 Battery history, settings and Usage intervals are stored locally in the user's PBM data folder. Usage intervals and totals are not included in support bundles. See [the design notes](docs/ESTIMATION_AND_USAGE.md) for implementation details and references.
 
-## Install or build on Windows
+## Build and download on GitHub
 
-The repository contains source code and build scripts, not a prebuilt executable.
+The repository contains source code and build scripts, not a prebuilt executable. GitHub Actions handles the automated tests and Windows build so a maintainer does not need to build the installer on a personal computer.
 
-Requirements:
+On pushes to `main` and manual workflow runs, GitHub first runs the full test suite on Python 3.13 and 3.14 under Ubuntu/Xvfb. Only after both test jobs pass does a Windows runner build the x64 application, run the builder's frozen-executable smoke check, create the minimal runtime ZIP and write a build manifest and SHA-256 checksum. The workflow uploads those files as the `PBM-Windows-x64-<commit>` artifact.
 
-- Windows 10 or 11, 64-bit.
-- 64-bit CPython 3.13 or 3.14 with Tcl/Tk.
-- Internet access for the first build so the isolated build environment can install its dependencies.
+To download it, open the repository's **Actions** tab, select the successful **PBM regression tests** run for the commit you want, and download the artifact from the run summary. You must be signed in with read access if the repository is private. Workflow artifacts expire after the configured 14-day retention period; a version intended for longer-term use should be attached to a GitHub Release only after its Windows installation and device tests are accepted. GitHub's automatically generated source archive is not the PBM runtime installer.
 
-From the repository root, run:
+The generated **Runtime installer ZIP** contains only `PeripheralBatteryManager.exe`, `Install_PBM.bat` and `installer/Install_PBM.ps1`. The build manifest and checksum are separate downloads, not part of the installer. The installed application folder contains `PeripheralBatteryManager.exe`, `Uninstall_PBM.bat` and the hidden supporting `Uninstall_PBM.ps1`. The installed application does not require Python on the target PC.
 
-```bat
-Install_PBM.bat
-```
-
-The script prepares the Windows executable and opens the installer. The resulting runtime ZIP is written under `release/`. The installed application does not require Python to be installed on the target PC.
-
-The Windows build creates a **Runtime installer ZIP** containing the application executable and installer files. The installed application folder contains `PeripheralBatteryManager.exe`, `Uninstall_PBM.bat` and the hidden supporting `Uninstall_PBM.ps1`. A build manifest is also written beside the runtime ZIP for diagnostics and dependency review; it is not part of the installer.
+For maintainers who need a local build, install 64-bit CPython 3.13 or 3.14 with Tcl/Tk and run `Install_PBM.bat` from the repository root. This local path is optional; the recommended build-and-download path is GitHub Actions.
 
 ## Development and tests
 
@@ -49,7 +41,7 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for the development environment, test com
 - `build/` and `installer/` — Windows packaging and installation tools.
 - `tests/` — automated regression and UI tests.
 - `docs/` — focused technical design notes.
-- `.github/workflows/` — automated test workflow.
+- `.github/workflows/` — automated test and Windows build workflow.
 
 ## Project status
 

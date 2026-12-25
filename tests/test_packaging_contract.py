@@ -116,6 +116,19 @@ class PackagingContractTests(unittest.TestCase):
         self.assertNotIn("c:\\users\\", serialized)
         self.assertNotIn("sys.executable", serialized)
 
+    def test_ci_builds_windows_runtime_only_after_matrix_tests_and_uploads_artifacts(self):
+        workflow = (ROOT / ".github" / "workflows" / "tests.yml").read_text(encoding="utf-8")
+        self.assertIn("  windows-build:", workflow)
+        build_job = workflow.split("  windows-build:", 1)[1]
+        self.assertIn("needs: tests", build_job)
+        self.assertIn("runs-on: windows-latest", build_job)
+        self.assertIn("python-version: '3.14.6'", build_job)
+        self.assertIn("Build_PBM_Windows.ps1", build_job)
+        self.assertIn("actions/upload-artifact@v7", build_job)
+        self.assertIn("retention-days: 14", build_job)
+        self.assertIn("build-manifest.json", build_job)
+        self.assertIn(".zip.sha256", build_job)
+
     def test_ci_captures_failure_logs_without_masking_test_failure(self):
         workflow = (ROOT / ".github" / "workflows" / "tests.yml").read_text(encoding="utf-8")
         self.assertIn("id: regression", workflow)
