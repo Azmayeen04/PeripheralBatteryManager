@@ -2,7 +2,7 @@
 
 Peripheral Battery Manager (PBM) is a local Windows application that monitors battery levels for supported mice, keyboards, headsets, controllers and the laptop itself. It provides a dashboard, system-tray display, battery history, notifications and optional Usage Insights.
 
-> **Version:** 1.0.7 source candidate. Native Windows build, installation and real-device validation are still required before this version should be treated as a final release.
+> **Version:** 1.0.8 source candidate. Native Windows build, installation and real-device validation are still required before this version should be treated as a final release.
 
 ## Features
 
@@ -59,4 +59,4 @@ PBM is designed to remain local, lightweight and conservative: preserving existi
 
 PBM original source code and PBM-created artwork are licensed under the [MIT License](LICENSE). Third-party dependencies retain their own licences; see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) and the `licenses/` directory.
 
-Version 1.0.7 remains a source candidate. Keep the repository private until GitHub Actions passes on both supported Python versions, the Windows build and installation are validated, and the exact third-party components inside the frozen Windows executable have been reviewed.
+Version 1.0.8 remains a source candidate. Keep the repository private until GitHub Actions passes on both supported Python versions, the Windows build and installation are validated, and the exact third-party components inside the frozen Windows executable have been reviewed.

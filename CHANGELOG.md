@@ -2,6 +2,12 @@
 
 Notable user-facing changes. Older development history is omitted; this file records the stable 1.0 series.
 
+## 1.0.8 — Diagnostic capture timing correction
+
+- Fixed a floating-point deadline boundary that could retain one extra CPU, memory and activity sample after the requested extended-diagnostics duration.
+- Kept capture on the existing maintenance sampler; no new timer, worker or polling was added.
+- No change to normal battery monitoring, device discovery, settings or Usage classification.
+
 ## 1.0.7 — Conservative estimates and simplified Usage
 
 - Removed a maintainer-specific Bluetooth-name classification exception; existing saved device categories are retained during rediscovery and AVRCP cleanup.

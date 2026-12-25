@@ -222,7 +222,12 @@ class ProcessPerformanceSampler:
         if io_sample is not None:
             capture["io"].append(dict(io_sample))
         elapsed = max(0.0, now - capture["started_monotonic"])
-        if elapsed >= capture["duration_seconds"]:
+        # Monotonic timestamps are floats. A sample scheduled exactly at the
+        # requested deadline can subtract to a value infinitesimally below the
+        # integer duration (for example 59.999999999 instead of 60). Treat a
+        # sub-microsecond rounding difference as reaching the deadline so the
+        # capture does not accidentally retain one extra maintenance sample.
+        if elapsed + 1e-6 >= capture["duration_seconds"]:
             self._finish_extended_capture(elapsed)
 
     def _finish_extended_capture(self, elapsed_seconds: float) -> None:

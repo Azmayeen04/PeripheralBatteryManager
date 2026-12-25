@@ -5,7 +5,7 @@ polling services, a system-tray dashboard, notifications and optional Usage Insi
 Settings and history remain local to the Windows user.
 """
 
-__version__ = "1.0.7"
+__version__ = "1.0.8"
 
 from .models import (
     BatteryObservation,
