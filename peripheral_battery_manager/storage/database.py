@@ -398,9 +398,24 @@ class BatteryDatabase:
                         by_id[target_id] = existing_target
                 target_row = by_id.get(target_id)
                 hidden_values = [bool(row["hidden"]) for row in candidates]
+                # An AVRCP-only service row may have no useful category cue in
+                # its parent friendly name. Keep an established saved category
+                # rather than downgrading that physical device to OTHER/UNKNOWN.
+                saved_specific_kind = next(
+                    (
+                        row["kind"]
+                        for row in sorted(candidates, key=lambda item: item["id"] != target_id)
+                        if row["kind"] not in ("other", "unknown")
+                    ),
+                    None,
+                )
+                resolved_kind = identity.kind.value
+                if resolved_kind in ("other", "unknown") and saved_specific_kind is not None:
+                    resolved_kind = saved_specific_kind
+
                 merged_values = {
                     "name": identity.display_name,
-                    "kind": identity.kind.value,
+                    "kind": resolved_kind,
                     "manufacturer": next((row["manufacturer"] for row in candidates if row["manufacturer"]), None),
                     "model": next((row["model"] for row in candidates if row["model"]), None),
                     "custom_name": next((row["custom_name"] for row in candidates if row["custom_name"]), None),

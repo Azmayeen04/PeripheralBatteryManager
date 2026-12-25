@@ -30,36 +30,44 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Install Xvfb and HID development headers
+      - name: Install virtual display
         run: |
           sudo apt-get update
-          sudo apt-get install --yes xvfb libhidapi-dev
+          sudo apt-get install --yes xvfb
 
       - name: Set up Python
         uses: actions/setup-python@v7
         with:
           python-version: ${{ matrix.python-version }}
           cache: pip
-          cache-dependency-path: build/requirements-windows.txt
+          cache-dependency-path: build/requirements-test.txt
 
-      - name: Install project build/test dependencies
+      - name: Install lightweight test dependencies
         run: |
           python -m pip install --upgrade pip
-          # The Windows-only PyWinRT runtime/projections are installed by the Windows builder;
-          # they are imported lazily and are not required for Linux logic/UI tests.
-          python - <<'PY'
-          from pathlib import Path
-          source = Path("build/requirements-windows.txt")
-          target = Path("/tmp/pbm-ci-requirements.txt")
-          target.write_text("\n".join(
-              line for line in source.read_text(encoding="utf-8").splitlines()
-              if not line.strip().casefold().startswith("winrt-")
-          ) + "\n", encoding="utf-8")
-          PY
-          python -m pip install -r /tmp/pbm-ci-requirements.txt
+          python -m pip install -r build/requirements-test.txt
+
+      - name: Verify Tk and Xvfb
+        run: xvfb-run -a python -c "import tkinter as tk; root = tk.Tk(); root.withdraw(); root.update_idletasks(); root.destroy(); print('Tk/Xvfb OK')"
 
       - name: Compile Python source
         run: python -m compileall -q .
 
-      - name: Run regression suite with a virtual display
-        run: xvfb-run -a python -m unittest discover -s tests -v
+      - name: Run complete regression suite with a virtual display
+        id: regression
+        env:
+          PYTHONFAULTHANDLER: '1'
+          PYTHONUNBUFFERED: '1'
+        timeout-minutes: 12
+        run: |
+          set -o pipefail
+          xvfb-run -a python -X faulthandler -m unittest discover -s tests -v 2>&1 | tee "unittest-${{ matrix.python-version }}.log"
+
+      - name: Upload regression log on failure
+        if: failure() && steps.regression.outcome == 'failure'
+        uses: actions/upload-artifact@v7
+        with:
+          name: unittest-${{ matrix.python-version }}-failure-log
+          path: unittest-${{ matrix.python-version }}.log
+          if-no-files-found: warn
+          retention-days: 7

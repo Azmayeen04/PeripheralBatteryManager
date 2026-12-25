@@ -103,6 +103,86 @@ class BluetoothAudioClassificationTests(unittest.TestCase):
         self.assertEqual(identity.kind, DeviceKind.OTHER)
 
 
+
+
+class ExistingDeviceClassificationTests(unittest.TestCase):
+    def test_saved_device_kind_survives_rediscovery_without_a_name_category_cue(self):
+        import tempfile
+        from pathlib import Path
+
+        from peripheral_battery_manager.device_manager import DeviceManager
+        from peripheral_battery_manager.identity import stable_device_id, stable_endpoint_id
+        from peripheral_battery_manager.models import Device, DeviceEndpoint
+        from peripheral_battery_manager.services.contracts import PollBatch, PollResult
+        from peripheral_battery_manager.services.polling import PollingService
+        from peripheral_battery_manager.storage.database import BatteryDatabase
+
+        identity_key = "windows-bluetooth-name:personal device"
+        device_id = stable_device_id(identity_key)
+        endpoint_id = stable_endpoint_id(identity_key)
+        saved_device = Device(id=device_id, name="Personal Device", kind=DeviceKind.PHONE)
+        endpoint = DeviceEndpoint(
+            id=endpoint_id, device_id=device_id,
+            connection_type=ConnectionType.BLUETOOTH,
+            hardware_id="winbt-sha256:test-identity",
+            product_name="Personal Device",
+            connection_state=ConnectionState.CONNECTED,
+        )
+
+        with tempfile.TemporaryDirectory() as directory:
+            database = BatteryDatabase(Path(directory) / "history.db")
+            database.save_device(saved_device)
+            database.save_endpoint(endpoint)
+            manager = DeviceManager()
+            service = PollingService(manager, database, ())
+            try:
+                # The current name-only classifier has no evidence to call this a
+                # phone. Existing saved classification must not be downgraded.
+                rediscovered = Device(
+                    id=device_id, name="Personal Device", kind=DeviceKind.OTHER,
+                )
+                result = PollResult(
+                    rediscovered, endpoint, None, ConnectionState.CONNECTED,
+                    "Windows reports the Bluetooth endpoint as connected",
+                )
+                service._apply_batch(PollBatch("test-bluetooth", (result,), True))
+
+                self.assertEqual(manager.get_device(device_id).kind, DeviceKind.PHONE)
+                self.assertEqual(database.get_device(device_id).kind, DeviceKind.PHONE)
+            finally:
+                service.close()
+
+    def test_avrcp_merge_does_not_downgrade_a_saved_device_category(self):
+        import tempfile
+        from pathlib import Path
+
+        from peripheral_battery_manager.identity import stable_device_id
+        from peripheral_battery_manager.models import Device
+        from peripheral_battery_manager.storage.database import BatteryDatabase
+
+        identity_key = "windows-bluetooth-name:personal device"
+        target_id = stable_device_id(identity_key)
+        saved_device = Device(
+            id=target_id, name="Personal Device", kind=DeviceKind.PHONE,
+        )
+        avrcp_ghost = Device(
+            id="legacy-avrcp-service-record",
+            name="Personal Device AVRCP Transport",
+            kind=DeviceKind.OTHER,
+        )
+
+        with tempfile.TemporaryDirectory() as directory:
+            database = BatteryDatabase(Path(directory) / "history.db")
+            try:
+                database.save_devices((saved_device, avrcp_ghost))
+                aliases = database.merge_known_device_aliases()
+                self.assertEqual(aliases.get(avrcp_ghost.id), target_id)
+                self.assertEqual(database.get_device(target_id).kind, DeviceKind.PHONE)
+                self.assertIsNone(database.get_device(avrcp_ghost.id))
+            finally:
+                database.close()
+
+
 class USBHIDDiscoveryTests(unittest.TestCase):
     class FakeHID:
         def __init__(self, entries):

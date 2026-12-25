@@ -1,0 +1,2 @@
+# Lightweight Linux CI/test dependency. Hardware and Windows build modules are mocked.
+Pillow>=10.0

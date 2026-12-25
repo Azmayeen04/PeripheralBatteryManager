@@ -36,11 +36,11 @@ Install_PBM.bat
 
 The script prepares the Windows executable and opens the installer. The resulting runtime ZIP is written under `release/`. The installed application does not require Python to be installed on the target PC.
 
-The release **Source/Build Kit** is a separate, lean source package and does not include the automated tests. The optional **QA Test Suite** archive can be extracted into that package when you want to run the tests. The Windows build creates a **Runtime installer ZIP** containing the application executable and installer files. The installed application folder contains `PeripheralBatteryManager.exe`, `Uninstall_PBM.bat` and the hidden supporting `Uninstall_PBM.ps1`.
+The Windows build creates a **Runtime installer ZIP** containing the application executable and installer files. The installed application folder contains `PeripheralBatteryManager.exe`, `Uninstall_PBM.bat` and the hidden supporting `Uninstall_PBM.ps1`. A build manifest is also written beside the runtime ZIP for diagnostics and dependency review; it is not part of the installer.
 
 ## Development and tests
 
-See [CONTRIBUTING.md](CONTRIBUTING.md) for the development environment, test commands and Windows release checks. The automated test suite is in `tests/` and runs in GitHub Actions on Python 3.13 and 3.14.
+See [CONTRIBUTING.md](CONTRIBUTING.md) for the development environment, test commands and Windows release checks. The automated test suite is in `tests/`; Linux CI uses the minimal `build/requirements-test.txt` dependency set and runs on Python 3.13 and 3.14.
 
 ## Project files
 
@@ -55,4 +55,8 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for the development environment, test com
 
 PBM is designed to remain local, lightweight and conservative: preserving existing settings and battery history, avoiding unverified device protocols, and withholding estimates or Usage classifications when the evidence is insufficient. See [CHANGELOG.md](CHANGELOG.md) for version history.
 
-The repository is private while the maintainer verifies third-party dependency and asset licensing. No project license has been selected yet; do not redistribute this source or make the repository public until that review is complete. See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+## Licence
+
+PBM original source code and PBM-created artwork are licensed under the [MIT License](LICENSE). Third-party dependencies retain their own licences; see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) and the `licenses/` directory.
+
+Version 1.0.7 remains a source candidate. Keep the repository private until GitHub Actions passes on both supported Python versions, the Windows build and installation are validated, and the exact third-party components inside the frozen Windows executable have been reviewed.

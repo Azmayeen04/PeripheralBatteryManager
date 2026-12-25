@@ -95,7 +95,7 @@ def hid_identity_for_driver(driver_id: str) -> DeviceIdentity | None:
 
 def _guess_kind(name: str) -> DeviceKind:
     value = normalize_name(name)
-    if "phone" in value or value in {"azmayeen"}:
+    if "phone" in value:
         return DeviceKind.PHONE
     # Prefer explicit in-ear model cues even when the friendly name also
     # contains generic "headphones" wording (common on Sony WF listings).
@@ -131,8 +131,9 @@ def bluetooth_identity(name: str, *, audio_profile: bool = False) -> DeviceIdent
     known = _known_alias(base_name)
     if known is not None:
         return known
-    # Keep the existing v0.4.1 identity for normal Bluetooth devices so that
-    # Azmayeen (phone) and Azmayeen's H3 (headset) retain their stable DB IDs.
+    # Keep the established name-derived identity format so existing device IDs
+    # remain stable across releases. Device category uses general name cues only;
+    # saved records retain their previously established category when rediscovered.
     kind = _guess_kind(base_name)
     if kind == DeviceKind.OTHER and audio_profile:
         kind = DeviceKind.HEADSET

@@ -19,21 +19,13 @@ python -m compileall -q .
 python -m unittest discover -s tests -v
 ```
 
-The Windows requirements include the PyWinRT media-control projection used by the Windows build. On Linux, those Windows-only packages are excluded from the test environment. Install `xvfb` and `libhidapi-dev`, then run:
+The Windows build dependencies are intentionally separate from the lightweight Linux test environment. Linux tests use mocked hardware readers and do not need PyInstaller, HID development headers or PyWinRT. Install `xvfb`, then run:
 
 ```bash
 python -m pip install --upgrade pip
-python - <<'PY'
-from pathlib import Path
-requirements = Path("build/requirements-windows.txt").read_text(encoding="utf-8").splitlines()
-Path("/tmp/pbm-test-requirements.txt").write_text(
-    "\n".join(line for line in requirements if not line.strip().casefold().startswith("winrt-")) + "\n",
-    encoding="utf-8",
-)
-PY
-python -m pip install -r /tmp/pbm-test-requirements.txt
+python -m pip install -r build/requirements-test.txt
 python -m compileall -q .
-xvfb-run -a python -m unittest discover -s tests -v
+xvfb-run -a python -X faulthandler -m unittest discover -s tests -v
 ```
 
 GUI tests need a desktop display. GitHub Actions runs the test suite on Python 3.13 and 3.14 under Xvfb.
@@ -57,12 +49,13 @@ Before a release:
 1. Update `peripheral_battery_manager.__version__` and `CHANGELOG.md` together.
 2. Run source compilation and the full automated test suite; confirm GitHub Actions passes.
 3. Build the runtime ZIP on Windows and verify that it contains only `PeripheralBatteryManager.exe`, `Install_PBM.bat` and `installer/Install_PBM.ps1`.
-4. Test fresh installation, upgrade, settings/history preservation and uninstall on the primary PC.
-5. Test the same runtime ZIP on a second Windows PC.
-6. Check normal-use CPU and memory over a representative period; do not use Support-page or extended diagnostics as a substitute for normal-use measurements.
-7. Generate and verify a SHA-256 checksum for the runtime ZIP.
-8. Publish only after the Windows release checks and third-party license review are complete.
+4. Retain the build manifest written beside the runtime ZIP. It records resolved package versions and build metadata without local usernames or absolute paths.
+5. Test fresh installation, upgrade, settings/history preservation and uninstall on the primary PC.
+6. Test the same runtime ZIP on a second Windows PC.
+7. Check normal-use CPU and memory over a representative period; do not use Support-page or extended diagnostics as a substitute for normal-use measurements.
+8. Generate and verify a SHA-256 checksum for the runtime ZIP.
+9. Complete the third-party review for the exact Python, Tcl/Tk, wheel and native components included in the frozen executable. In particular, verify the LGPL requirements for the bundled `pystray` component. Publish only after these checks are complete.
 
 GitHub's automatically generated source archive is not the PBM runtime installer. The Windows runtime ZIP is the ordinary user's download.
 
-Do not commit generated executables, runtime ZIPs, support bundles, databases, private logs, local settings or credentials. Do not claim device compatibility until a real battery source has been verified.
+Do not commit generated executables, runtime ZIPs, build manifests, support bundles, databases, private logs, local settings or credentials. Do not claim device compatibility until a real battery source has been verified.

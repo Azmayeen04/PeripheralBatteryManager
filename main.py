@@ -140,7 +140,7 @@ def main() -> int:
             sys.stdout = open(os.devnull, "w", encoding="utf-8")
         if sys.stderr is None:
             sys.stderr = open(os.devnull, "w", encoding="utf-8")
-    parser = argparse.ArgumentParser(description="Peripheral Battery Manager Wave 1")
+    parser = argparse.ArgumentParser(description="Local Windows battery monitoring for supported peripherals")
     parser.add_argument("--data-dir", type=Path, default=_default_data_dir())
     parser.add_argument("--check", action="store_true", help="Initialize local settings/database and exit; no hardware access")
     parser.add_argument("--scan-once", action="store_true", help="Run one read-only scan of integrated Windows sources")
@@ -209,7 +209,7 @@ def main() -> int:
         if not args.check:
             return run_desktop(settings, settings_path, database)
 
-        print(f"Peripheral Battery Manager foundation v{__version__}")
+        print(f"Peripheral Battery Manager v{__version__}")
         print(f"Data directory: {args.data_dir}")
         print(f"Stale-device display retention: {settings.stale_retention_minutes} minute(s)")
         print(

@@ -25,6 +25,7 @@ $RequiredBuildFiles = @(
     'build\requirements-windows.txt',
     'build\make_version_info.py',
     'build\create_release_zip.py',
+    'build\write_build_manifest.py',
     'installer\Install_PBM_Standalone.ps1',
     'installer\Uninstall_PBM_Standalone.ps1',
     'installer\Install_PBM_Standalone.bat',
@@ -236,10 +237,22 @@ try {
     $releaseArchive.Dispose()
 }
 
+# Record exact build-environment versions beside (not inside) the end-user ZIP.
+# The manifest intentionally excludes host names, user names and absolute paths.
+$BuildManifestPath = Join-Path $ReleaseRootParent "$ReleaseName-build-manifest.json"
+& $BuildPython (Join-Path $PSScriptRoot 'write_build_manifest.py') `
+    --app-version $AppVersion `
+    --requirements $RequirementsFile `
+    --output $BuildManifestPath
+if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $BuildManifestPath -PathType Leaf)) {
+    throw 'Could not create the build dependency manifest.'
+}
+
 Write-Host 'Verified the runtime installer ZIP contains exactly 3 installation files.'
 Write-Host ''
 Write-Host "PBM $AppVersion Windows installer build completed."
 Write-Host "Installer package: $ReleaseZip"
+Write-Host "Build manifest: $BuildManifestPath"
 Write-Host 'The installation ZIP contains only the executable, install launcher and installer script; uninstaller files are embedded and written into the selected application folder.'
 Write-Host "Ready-to-install folder: $ReleaseRoot"
 if (Test-Path -LiteralPath $DistRoot) { Remove-Item -LiteralPath $DistRoot -Recurse -Force }

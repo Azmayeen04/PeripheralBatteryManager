@@ -3,6 +3,7 @@ from __future__ import annotations
 import tempfile
 import csv
 import sqlite3
+from contextlib import closing
 import tkinter as tk
 import time
 import unittest
@@ -112,7 +113,7 @@ class UsageDatabaseTests(unittest.TestCase):
             fourth = (self.start + timedelta(minutes=1, seconds=30)).isoformat()
             # Start from an actual v1.0.6-style schema: no reference_level
             # column exists on legacy rate profiles.
-            with sqlite3.connect(path) as raw:
+            with closing(sqlite3.connect(path)) as raw, raw:
                 raw.execute("ALTER TABLE battery_rate_profiles DROP COLUMN reference_level")
                 raw.execute("DROP INDEX IF EXISTS idx_usage_segments_time")
                 raw.execute("DROP TABLE usage_segments")
@@ -134,7 +135,7 @@ class UsageDatabaseTests(unittest.TestCase):
                 rows = migrated.usage_segments(self.start, self.start + timedelta(minutes=2))
                 self.assertEqual([row["state"] for row in rows], ["idle", "idle"])
                 self.assertEqual([row["duration_seconds"] for row in rows], [30.0, 30.0])
-                with sqlite3.connect(path) as raw:
+                with closing(sqlite3.connect(path)) as raw, raw:
                     self.assertEqual(raw.execute("PRAGMA user_version").fetchone()[0], 8)
                     state_sql = raw.execute(
                         "SELECT sql FROM sqlite_master WHERE type='table' AND name='usage_segments'"
@@ -168,7 +169,7 @@ class UsageDatabaseTests(unittest.TestCase):
             database.close()
             first = self.start.isoformat()
             second = (self.start + timedelta(seconds=30)).isoformat()
-            with sqlite3.connect(path) as raw:
+            with closing(sqlite3.connect(path)) as raw, raw:
                 raw.execute("ALTER TABLE battery_rate_profiles DROP COLUMN reference_level")
                 raw.execute("DROP INDEX IF EXISTS idx_usage_segments_time")
                 raw.execute("DROP TABLE usage_segments")
@@ -189,7 +190,7 @@ class UsageDatabaseTests(unittest.TestCase):
                 BatteryDatabase(path)
             # The reference-level addition and table rename/rebuild must all be
             # rolled back; a subsequent start can retry against the intact v7 DB.
-            with sqlite3.connect(path) as raw:
+            with closing(sqlite3.connect(path)) as raw, raw:
                 self.assertEqual(raw.execute("PRAGMA user_version").fetchone()[0], 7)
                 tables = {row[0] for row in raw.execute(
                     "SELECT name FROM sqlite_master WHERE type='table'"
@@ -213,7 +214,7 @@ class UsageDatabaseTests(unittest.TestCase):
             database.close()
             first = self.start.isoformat()
             second = (self.start + timedelta(minutes=1)).isoformat()
-            with sqlite3.connect(path) as raw:
+            with closing(sqlite3.connect(path)) as raw, raw:
                 raw.execute("DROP INDEX IF EXISTS idx_usage_segments_time")
                 raw.execute("DROP TABLE usage_segments")
                 raw.execute(
@@ -238,7 +239,7 @@ class UsageDatabaseTests(unittest.TestCase):
                 self.assertEqual([row["state"] for row in rows], ["active"])
                 self.assertEqual(rows[0]["duration_seconds"], 60.0)
                 migrated.record_usage_state("sleep", self.start + timedelta(minutes=2))
-                with sqlite3.connect(path) as raw:
+                with closing(sqlite3.connect(path)) as raw, raw:
                     self.assertEqual(raw.execute("PRAGMA user_version").fetchone()[0], 8)
                     self.assertEqual(raw.execute("PRAGMA integrity_check").fetchone()[0], "ok")
             finally:

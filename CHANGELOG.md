@@ -4,11 +4,15 @@ Notable user-facing changes. Older development history is omitted; this file rec
 
 ## 1.0.7 — Conservative estimates and simplified Usage
 
+- Removed a maintainer-specific Bluetooth-name classification exception; existing saved device categories are retained during rediscovery and AVRCP cleanup.
+- Separated minimal Linux test dependencies from Windows build/runtime dependencies to keep CI lean.
 - Battery rates use contiguous, same-endpoint observations and robust trend fitting. ETAs and learned profiles require stronger evidence; uncertain forecasts are withheld.
 - Charging time-to-target requires evidence near the target to avoid extrapolating a low-charge rate through charge taper.
 - Usage is simplified to **Active**, **Idle** and **Sleep**. Lock and screen-off periods count as Idle; uncertain periods remain coverage gaps.
 - Improved Windows input-clock and display-state handling, Usage interval boundaries and the v7-to-v8 database migration.
 - No new runtime dependency, polling worker, timer, browser extension or global input hook.
+- Added an explicit MIT licence for PBM-owned source and project artwork, with separate third-party licence texts and provenance notes.
+- Added a privacy-safe Windows build manifest and failure-log artifact upload to make dependency and CI failures easier to audit.
 - Automated tests and source compilation passed in the development container. Native Windows build, installation and real-world validation remain pending.
 
 ## 1.0.6 — Usage and performance diagnostics

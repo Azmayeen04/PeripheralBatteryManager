@@ -1,9 +1,8 @@
-"""Peripheral Battery Manager - Wave 1 foundation.
+"""Peripheral Battery Manager application package.
 
-This package contains the modular device model, read-only Windows readers, local
-history storage, independent polling services, and a Windows notification-area tray UI with a minimal device dashboard, dedicated battery history charts, and editable local settings.
-Windows battery/charging alerts are included. Taskbar integration remains disabled;
-automatic startup is an explicit, per-user opt-in.
+PBM provides read-only Windows device readers, local battery history, independent
+polling services, a system-tray dashboard, notifications and optional Usage Insights.
+Settings and history remain local to the Windows user.
 """
 
 __version__ = "1.0.7"
