@@ -33,6 +33,13 @@ class PackagingContractTests(unittest.TestCase):
         self.assertIn("[IO.FileAttributes]::Hidden", source)
         self.assertIn("$expectedInstalledEntryNames", source)
 
+    def test_github_first_source_repo_has_no_ambiguous_root_installer_launcher(self):
+        self.assertFalse((ROOT / "Install_PBM.bat").exists())
+        readme = (ROOT / "README.md").read_text(encoding="utf-8")
+        contributing = (ROOT / "CONTRIBUTING.md").read_text(encoding="utf-8")
+        self.assertIn("build\\Build_PBM_Windows.ps1", readme)
+        self.assertIn("build\\Build_PBM_Windows.ps1", contributing)
+
     def test_readme_distinguishes_source_repository_from_runtime_installer(self):
         source = (ROOT / "README.md").read_text(encoding="utf-8")
         self.assertIn("not a prebuilt executable", source)
@@ -128,6 +135,55 @@ class PackagingContractTests(unittest.TestCase):
         self.assertIn("retention-days: 14", build_job)
         self.assertIn("build-manifest.json", build_job)
         self.assertIn(".zip.sha256", build_job)
+
+    def test_windows_build_dependencies_are_exactly_pinned(self):
+        requirements = (ROOT / "build" / "requirements-windows.txt").read_text(encoding="utf-8")
+        expected = {
+            "altgraph==0.17.5",
+            "hidapi==0.16.0",
+            "packaging==26.4",
+            "pefile==2024.8.26",
+            "Pillow==13.0.0",
+            "pip==26.1.2",
+            "pyinstaller==6.22.3",
+            "pyinstaller-hooks-contrib==2026.11",
+            "pystray==0.19.5",
+            "pywin32-ctypes==0.2.3",
+            "setuptools==84.2.1",
+            "six==1.17.0",
+            "typing_extensions==4.16.0",
+            "winrt-runtime==4.2.1",
+            "winrt-Windows.Foundation==4!10.0.28000.2957",
+            "winrt-Windows.Foundation.Collections==4!10.0.28000.2957",
+            "winrt-Windows.Storage.Streams==4!10.0.28000.2957",
+            "winrt-Windows.Media.Control==4!10.0.28000.2957",
+        }
+        actual = {line.strip() for line in requirements.splitlines() if line.strip() and not line.lstrip().startswith("#")}
+        self.assertEqual(actual, expected)
+        self.assertTrue(all("==" in line for line in actual))
+
+    def test_version_tags_create_a_validated_draft_release_only(self):
+        workflow = (ROOT / ".github" / "workflows" / "tests.yml").read_text(encoding="utf-8")
+        self.assertIn("tags: ['v*']", workflow)
+        self.assertIn("  draft-release:", workflow)
+        release_job = workflow.split("  draft-release:", 1)[1]
+        self.assertIn("needs: windows-build", release_job)
+        self.assertIn("if: startsWith(github.ref, 'refs/tags/v')", release_job)
+        self.assertIn("contents: write", release_job)
+        self.assertIn("actions/download-artifact@v8", release_job)
+        self.assertIn("sha256sum --check", release_job)
+        self.assertIn("--draft", release_job)
+        self.assertIn("--verify-tag", release_job)
+        self.assertIn("refs/tags/v", workflow)
+        self.assertIn("git merge-base --is-ancestor HEAD origin/main", workflow)
+        self.assertIn("Release tags must point to a commit already present on main.", workflow)
+
+    def test_readme_documents_draft_release_review_gate(self):
+        readme = (ROOT / "README.md").read_text(encoding="utf-8")
+        self.assertIn("draft GitHub Release", readme)
+        self.assertIn("never publishes a public release automatically", readme)
+        contributing = (ROOT / "CONTRIBUTING.md").read_text(encoding="utf-8")
+        self.assertIn("Review the draft and its assets before publishing it manually", contributing)
 
     def test_ci_captures_failure_logs_without_masking_test_failure(self):
         workflow = (ROOT / ".github" / "workflows" / "tests.yml").read_text(encoding="utf-8")

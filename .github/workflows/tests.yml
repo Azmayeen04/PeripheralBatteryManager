@@ -3,6 +3,7 @@ name: PBM regression tests
 on:
   push:
     branches: [main]
+    tags: ['v*']
   pull_request:
     branches: [main]
   workflow_dispatch:
@@ -82,6 +83,7 @@ jobs:
       - name: Check out source
         uses: actions/checkout@v7
         with:
+          fetch-depth: 0
           persist-credentials: false
 
       - name: Set up 64-bit Python
@@ -97,6 +99,24 @@ jobs:
         run: |
           python --version
           python -c "import struct, tkinter; assert struct.calcsize('P') * 8 == 64; print('64-bit CPython and Tk OK')"
+
+      - name: Verify release tag points to main and matches application version
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          git merge-base --is-ancestor HEAD origin/main
+          if ($LASTEXITCODE -ne 0) {
+            throw 'Release tags must point to a commit already present on main.'
+          }
+          $versionSource = Get-Content -LiteralPath .\peripheral_battery_manager\__init__.py -Raw
+          if ($versionSource -notmatch '__version__\s*=\s*"(?<version>[^"]+)"') {
+            throw 'Could not determine the application version.'
+          }
+          $tagVersion = $env:GITHUB_REF_NAME -replace '^v', ''
+          if ($tagVersion -ne $Matches['version']) {
+            throw "Release tag v$tagVersion does not match application version $($Matches['version'])."
+          }
 
       - name: Build and smoke-test the Windows runtime
         shell: pwsh
@@ -133,3 +153,64 @@ jobs:
             release/PeripheralBatteryManager_v*.zip.sha256
           if-no-files-found: error
           retention-days: 14
+
+
+  draft-release:
+    name: Create draft GitHub Release
+    needs: windows-build
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - name: Download the verified Windows build artifact
+        uses: actions/download-artifact@v8
+        with:
+          name: PBM-Windows-x64-${{ github.sha }}
+          path: release-assets
+
+      - name: Verify release files, manifest and checksum
+        shell: bash
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          runtime_zips=(release-assets/PeripheralBatteryManager_v*.zip)
+          manifests=(release-assets/PeripheralBatteryManager_v*-build-manifest.json)
+          checksums=(release-assets/PeripheralBatteryManager_v*.zip.sha256)
+          [[ ${#runtime_zips[@]} -eq 1 ]] || { echo "Expected one runtime ZIP; found ${#runtime_zips[@]}" >&2; exit 1; }
+          [[ ${#manifests[@]} -eq 1 ]] || { echo "Expected one build manifest; found ${#manifests[@]}" >&2; exit 1; }
+          [[ ${#checksums[@]} -eq 1 ]] || { echo "Expected one checksum file; found ${#checksums[@]}" >&2; exit 1; }
+          (cd release-assets && sha256sum --check "$(basename "${checksums[0]}")")
+          python - "${manifests[0]}" "${GITHUB_REF_NAME#v}" <<'PYCODE'
+          import json
+          import sys
+          from pathlib import Path
+          manifest = json.loads(Path(sys.argv[1]).read_text(encoding='utf-8'))
+          if manifest.get('application_version') != sys.argv[2]:
+              raise SystemExit('Build manifest version does not match the release tag.')
+          if manifest.get('build_environment', {}).get('architecture', '').casefold() not in {'amd64', 'x86_64'}:
+              raise SystemExit('Build manifest does not describe an x64 build.')
+          PYCODE
+
+      - name: Create or update the draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          tag="$GITHUB_REF_NAME"
+          assets=(release-assets/PeripheralBatteryManager_v*.zip release-assets/PeripheralBatteryManager_v*-build-manifest.json release-assets/PeripheralBatteryManager_v*.zip.sha256)
+          title="Peripheral Battery Manager $tag"
+          if gh release view "$tag" >/dev/null 2>&1; then
+            is_draft="$(gh release view "$tag" --json isDraft --jq '.isDraft')"
+            if [[ "$is_draft" != "true" ]]; then
+              echo "Release $tag already exists and is published; refusing to overwrite it." >&2
+              exit 1
+            fi
+            gh release upload "$tag" "${assets[@]}" --clobber
+            gh release edit "$tag" --title "$title"
+          else
+            gh release create "$tag" "${assets[@]}" --draft --verify-tag --title "$title" --generate-notes
+          fi

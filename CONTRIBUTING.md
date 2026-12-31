@@ -28,7 +28,7 @@ python -m compileall -q .
 xvfb-run -a python -X faulthandler -m unittest discover -s tests -v
 ```
 
-GUI tests need a desktop display. GitHub Actions runs the test suite on Python 3.13 and 3.14 under Xvfb. After both matrix jobs pass on a push to `main` or a manual run, a Windows runner builds the x64 runtime and uploads the ZIP, build manifest and SHA-256 checksum as a workflow artifact.
+GUI tests need a desktop display. GitHub Actions runs the test suite on Python 3.13 and 3.14 under Xvfb. After both matrix jobs pass on a push to `main`, a version-tag push or a manual run, a Windows runner builds the x64 runtime and uploads the ZIP, build manifest and SHA-256 checksum as a workflow artifact. On version tags, CI also validates the artifact and creates or updates a draft GitHub Release; the draft is never published automatically.
 
 ## Code and testing guidelines
 
@@ -42,18 +42,18 @@ GUI tests need a desktop display. GitHub Actions runs the test suite on Python 3
 
 ## Building and releasing
 
-The root `Install_PBM.bat` is the optional local build-and-install entry point for Windows 10/11 x64. It uses 64-bit Python 3.13 or 3.14 with Tcl/Tk and creates an isolated build environment under the user's Local AppData folder. The recommended maintainer path is the GitHub Actions Windows build, which uses the same checked-in PowerShell builder after both Python test jobs pass.
+For local Windows build diagnostics, run `powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -File .\build\Build_PBM_Windows.ps1` from the repository root using 64-bit Python 3.13 or 3.14 with Tcl/Tk. The builder creates an isolated environment under the user's Local AppData folder. The recommended maintainer path remains the GitHub Actions Windows build, which uses the same checked-in PowerShell builder after both Python test jobs pass.
 
 Before a release:
 
-1. Update `peripheral_battery_manager.__version__` and `CHANGELOG.md` together.
+1. Update `peripheral_battery_manager.__version__` and `CHANGELOG.md` together. Ensure `build/requirements-windows.txt` remains pinned to the exact dependency set validated for the Windows build.
 2. Push the change to `main`; confirm the Python 3.13 and 3.14 test jobs pass.
 3. Confirm the dependent Windows x64 build job passes and uploads exactly one runtime ZIP, one build manifest and one SHA-256 checksum.
-4. Download the workflow artifact while signed in to GitHub and verify its checksum. Workflow artifacts expire after 14 days, so do not use them as permanent release storage.
-5. Test fresh installation, upgrade, settings/history preservation and uninstall on a primary Windows PC.
-6. Test the same runtime ZIP on a second Windows PC.
-7. Check normal-use CPU and memory over a representative period; do not use Support-page or extended diagnostics as a substitute for normal-use measurements.
-8. Complete the third-party review for the exact Python, Tcl/Tk, wheel and native components included in the frozen executable. In particular, verify the LGPL requirements for the bundled `pystray` component. Publish a GitHub Release only after these checks are complete.
+4. Test fresh installation, upgrade, settings/history preservation and uninstall on a primary Windows PC.
+5. Test the same runtime ZIP on a second Windows PC.
+6. Check normal-use CPU and memory over a representative period; do not use Support-page or extended diagnostics as a substitute for normal-use measurements.
+7. Complete the third-party review for the exact Python, Tcl/Tk, wheel and native components included in the frozen executable. In particular, verify the LGPL requirements for the bundled `pystray` component and the selected HIDAPI licence.
+8. After acceptance, create a version tag on a commit already present on `main` and matching the application version, for example `v1.0.8`. GitHub rejects tags from other commits or with a mismatched version, then runs the tests and Windows build again, verifies the manifest and checksum, and creates a draft GitHub Release. Review the draft and its assets before publishing it manually. The draft-release job does not publish releases automatically.
 
 GitHub's automatically generated source archive is not the PBM runtime installer. The Actions artifact (and later the attached GitHub Release asset) is the ordinary user's download.
 

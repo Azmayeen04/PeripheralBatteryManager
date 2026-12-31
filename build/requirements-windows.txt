@@ -1,10 +1,18 @@
-PyInstaller>=6.15,<7
-hidapi>=0.14.0
-pystray>=0.19.5
-Pillow>=10.0
-# Windows SMTC playback state; only PlaybackStatus is read, never media metadata.
-# PyWinRT projection releases use the PEP 440 epoch 4!; a normal <5 cap would
-# exclude them. Pin the projection set and runtime for reproducible Windows builds.
+# Exact versions recorded by the successful PBM v1.0.8 Windows x64 build.
+# Keep direct and transitive build/runtime dependencies pinned for repeatable builds.
+altgraph==0.17.5
+hidapi==0.16.0
+packaging==26.4
+pefile==2024.8.26
+Pillow==13.0.0
+pip==26.1.2
+pyinstaller==6.22.3
+pyinstaller-hooks-contrib==2026.11
+pystray==0.19.5
+pywin32-ctypes==0.2.3
+setuptools==84.2.1
+six==1.17.0
+typing_extensions==4.16.0
 winrt-runtime==4.2.1
 winrt-Windows.Foundation==4!10.0.28000.2957
 winrt-Windows.Foundation.Collections==4!10.0.28000.2957
