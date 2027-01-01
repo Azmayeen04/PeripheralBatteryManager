@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import hashlib
 import re
+import threading
+import time
 from typing import Dict, List, Tuple
 from uuid import NAMESPACE_URL, uuid5
 
@@ -11,6 +13,12 @@ from ..models import ConnectionState, ConnectionType, Device, DeviceEndpoint, De
 from .base import DriverContext, DriverRegistry
 from ..services.contracts import PollBatch, PollResult
 from ..identity import hid_identity_for_driver, stable_device_id
+
+
+_QUERY_STATE_RETENTION_SECONDS = 24 * 60 * 60
+_QUERY_STATE_MAX_ENTRIES = 2048
+_MAX_QUERY_BACKOFF_SECONDS = 30 * 60
+_MAX_QUERY_FAILURES = 32
 
 
 def _safe_text(value, fallback: str = "") -> str:
@@ -111,6 +119,64 @@ class WindowsHIDSource:
         )
         self.interval_seconds = max(interval_seconds, driver_floor)
         self._hid = hid_module
+        # endpoint_id -> (next permitted query time, consecutive failures, last seen)
+        self._query_schedule: Dict[str, Tuple[float, int, float]] = {}
+        self._query_schedule_lock = threading.Lock()
+
+    def _reserve_endpoint_query(self, endpoint_id: str, now: float, minimum_interval: int) -> bool:
+        """Reserve one active reader query without allowing concurrent bypasses."""
+        with self._query_schedule_lock:
+            next_query_at, failures, _last_seen_at = self._query_schedule.get(
+                endpoint_id, (0.0, 0, now)
+            )
+            if now < next_query_at:
+                self._query_schedule[endpoint_id] = (next_query_at, failures, now)
+                return False
+            # Reserve before entering native HID I/O. A simultaneous diagnostic scan
+            # cannot send a second command to the same receiver while this read runs.
+            self._query_schedule[endpoint_id] = (
+                now + float(minimum_interval), failures, now
+            )
+            return True
+
+    def _complete_endpoint_query(
+        self, endpoint_id: str, completed_at: float, minimum_interval: int, success: bool
+    ) -> None:
+        with self._query_schedule_lock:
+            _next_query_at, failures, _last_seen_at = self._query_schedule.get(
+                endpoint_id, (0.0, 0, completed_at)
+            )
+            if success:
+                failures = 0
+                delay = float(minimum_interval)
+            else:
+                failures = min(failures + 1, _MAX_QUERY_FAILURES)
+                # First failure doubles the driver's interval. Repeated failures
+                # back off to 30 minutes, but never below the driver's own minimum.
+                maximum_delay = max(float(_MAX_QUERY_BACKOFF_SECONDS), float(minimum_interval))
+                delay = min(
+                    maximum_delay,
+                    float(minimum_interval) * (2 ** min(failures, 10)),
+                )
+            self._query_schedule[endpoint_id] = (completed_at + delay, failures, completed_at)
+
+    def _prune_query_schedule(self, now: float) -> None:
+        """Keep scheduler memory bounded; only call after a successful enumeration."""
+        with self._query_schedule_lock:
+            stale_ids = [
+                endpoint_id
+                for endpoint_id, (_next, _failures, last_seen) in self._query_schedule.items()
+                if now - last_seen > _QUERY_STATE_RETENTION_SECONDS
+            ]
+            for endpoint_id in stale_ids:
+                self._query_schedule.pop(endpoint_id, None)
+            overflow = len(self._query_schedule) - _QUERY_STATE_MAX_ENTRIES
+            if overflow > 0:
+                oldest_ids = sorted(
+                    self._query_schedule.items(), key=lambda item: item[1][2]
+                )[:overflow]
+                for endpoint_id, _state in oldest_ids:
+                    self._query_schedule.pop(endpoint_id, None)
 
     def _hid_api(self):
         if self._hid is not None:
@@ -198,6 +264,7 @@ class WindowsHIDSource:
                 diagnostics.append(f"Skipped malformed HID enumeration entry: {exc}")
 
         results = []
+        preserved_endpoint_ids = []
         for (driver_id, parent_key), entries in groups.items():
             driver = selected_drivers[(driver_id, parent_key)]
             entries = sorted(
@@ -267,9 +334,18 @@ class WindowsHIDSource:
                 manufacturer=_safe_text(first.get("manufacturer_string")) or None,
                 model=_safe_text(first.get("product_string"), name) or name,
             )
+            minimum_interval = driver.capabilities.minimum_poll_interval_seconds
+            query_started_at = time.monotonic()
+            if not self._reserve_endpoint_query(endpoint.id, query_started_at, minimum_interval):
+                preserved_endpoint_ids.append(endpoint.id)
+                continue
+
             context = DriverContext(native_handles=paths)
             try:
                 observation = driver.read_battery(endpoint, context)
+                self._complete_endpoint_query(
+                    endpoint.id, time.monotonic(), minimum_interval, observation is not None
+                )
                 if observation is None:
                     state = ConnectionState.UNKNOWN
                     evidence = "Receiver interface is present, but no valid battery/status response was received"
@@ -278,6 +354,9 @@ class WindowsHIDSource:
                     evidence = "A valid device battery/status response was received"
                 results.append(PollResult(device, endpoint, observation, state, evidence, driver_id))
             except Exception as exc:
+                self._complete_endpoint_query(
+                    endpoint.id, time.monotonic(), minimum_interval, False
+                )
                 diagnostics.append(f"{driver_id} reader failed for one endpoint: {exc}")
                 results.append(PollResult(
                     device, endpoint, None, ConnectionState.UNKNOWN,
@@ -356,4 +435,8 @@ class WindowsHIDSource:
                 f"({signature_text}{suffix}). Metadata only; no battery or feature reports were read."
             )
 
-        return PollBatch(self.source_id, tuple(results), True, tuple(diagnostics))
+        self._prune_query_schedule(time.monotonic())
+        return PollBatch(
+            self.source_id, tuple(results), True, tuple(diagnostics),
+            tuple(preserved_endpoint_ids),
+        )
