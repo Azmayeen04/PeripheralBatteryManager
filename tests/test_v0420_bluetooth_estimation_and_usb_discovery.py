@@ -3,12 +3,16 @@ from __future__ import annotations
 import unittest
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
+from unittest.mock import patch
 
-from peripheral_battery_manager.drivers.known_hid import create_known_hid_registry
+from peripheral_battery_manager.drivers.known_hid import VxeR1NKDriver, create_known_hid_registry
 from peripheral_battery_manager.drivers.windows_hid_source import WindowsHIDSource
 from peripheral_battery_manager.drivers.windows_bluetooth import build_bluetooth_results
 from peripheral_battery_manager.identity import bluetooth_identity
-from peripheral_battery_manager.models import ConnectionState, ConnectionType, DeviceKind
+from peripheral_battery_manager.models import (
+    BatteryObservation, BatteryQuality, ChargingState,
+    ConnectionState, ConnectionType, DeviceKind,
+)
 from peripheral_battery_manager.ui.dashboard import history_statistics
 
 
@@ -244,6 +248,183 @@ class USBHIDDiscoveryTests(unittest.TestCase):
         batch = source.scan()
         self.assertTrue(batch.complete)
         self.assertEqual(batch.results, ())
+
+
+
+class HIDQuerySchedulingTests(unittest.TestCase):
+    class FakeHID:
+        def enumerate(self):
+            return [{
+                "path": b"\\\\?\\HID#VID_373B&PID_1216&MI_02#7&VXE&0&0000",
+                "vendor_id": 0x373B,
+                "product_id": 0x1216,
+                "interface_number": 2,
+                "usage_page": 0xFF05,
+                "usage": 0x0001,
+                "bus_type": 0x01,
+                "product_string": "VXE R1 NK",
+                "manufacturer_string": "VXE",
+                "serial_number": "VXE-RECEIVER-TEST",
+            }]
+
+    def _source_and_driver(self):
+        registry = create_known_hid_registry()
+        driver = next(item for item in registry.all() if isinstance(item, VxeR1NKDriver))
+        return WindowsHIDSource(registry, hid_module=self.FakeHID()), driver
+
+    @staticmethod
+    def _observation(endpoint):
+        return BatteryObservation(
+            endpoint.device_id, endpoint.id, 88, ChargingState.DISCHARGING,
+            "vxe-r1-nk-2_4g", BatteryQuality.VERIFIED,
+        )
+
+    def test_successful_query_is_not_repeated_before_driver_minimum(self):
+        source, driver = self._source_and_driver()
+        clock = [100.0]
+        with patch(
+            "peripheral_battery_manager.drivers.windows_hid_source.time.monotonic",
+            side_effect=lambda: clock[0],
+        ):
+            with patch.object(
+                driver, "read_battery",
+                side_effect=lambda endpoint, _context: self._observation(endpoint),
+            ) as reader:
+                first = source.scan()
+                endpoint_id = first.results[0].endpoint.id
+                self.assertEqual(reader.call_count, 1)
+
+                immediate = source.scan()
+                self.assertEqual(immediate.results, ())
+                self.assertEqual(immediate.preserved_endpoint_ids, (endpoint_id,))
+                self.assertEqual(reader.call_count, 1)
+
+                clock[0] += 59
+                still_early = source.scan()
+                self.assertEqual(still_early.preserved_endpoint_ids, (endpoint_id,))
+                self.assertEqual(reader.call_count, 1)
+
+                clock[0] += 1
+                due = source.scan()
+                self.assertEqual(len(due.results), 1)
+                self.assertEqual(due.preserved_endpoint_ids, ())
+                self.assertEqual(reader.call_count, 2)
+
+    def test_failed_reads_back_off_exponentially_and_success_resets_failures(self):
+        source, driver = self._source_and_driver()
+        clock = [1000.0]
+        calls = []
+
+        def read(endpoint, _context):
+            calls.append(endpoint.id)
+            return None if len(calls) < 3 else self._observation(endpoint)
+
+        with patch(
+            "peripheral_battery_manager.drivers.windows_hid_source.time.monotonic",
+            side_effect=lambda: clock[0],
+        ):
+            with patch.object(driver, "read_battery", side_effect=read):
+                source.scan()
+                endpoint_id = next(iter(source._query_schedule))
+                next_query, failures, _seen = source._query_schedule[endpoint_id]
+                self.assertEqual(failures, 1)
+                self.assertEqual(next_query - clock[0], 120.0)
+
+                clock[0] = next_query - 1
+                skipped = source.scan()
+                self.assertEqual(skipped.preserved_endpoint_ids, (endpoint_id,))
+                self.assertEqual(len(calls), 1)
+
+                clock[0] += 1
+                source.scan()
+                next_query, failures, _seen = source._query_schedule[endpoint_id]
+                self.assertEqual(failures, 2)
+                self.assertEqual(next_query - clock[0], 240.0)
+
+                clock[0] = next_query
+                source.scan()
+                next_query, failures, _seen = source._query_schedule[endpoint_id]
+                self.assertEqual(failures, 0)
+                self.assertEqual(next_query - clock[0], 60.0)
+                self.assertEqual(len(calls), 3)
+
+    def test_repeated_failures_are_capped_at_thirty_minutes(self):
+        source, driver = self._source_and_driver()
+        clock = [50.0]
+        with patch(
+            "peripheral_battery_manager.drivers.windows_hid_source.time.monotonic",
+            side_effect=lambda: clock[0],
+        ):
+            with patch.object(driver, "read_battery", return_value=None) as reader:
+                for _ in range(7):
+                    source.scan()
+                    endpoint_id = next(iter(source._query_schedule))
+                    next_query, failures, _seen = source._query_schedule[endpoint_id]
+                    self.assertLessEqual(next_query - clock[0], 30 * 60)
+                    clock[0] = next_query
+
+                self.assertEqual(reader.call_count, 7)
+                self.assertEqual(failures, 7)
+                self.assertEqual(next_query - (clock[0] - 30 * 60), 30 * 60)
+
+    def test_reader_exception_also_triggers_backoff(self):
+        source, driver = self._source_and_driver()
+        clock = [10.0]
+        with patch(
+            "peripheral_battery_manager.drivers.windows_hid_source.time.monotonic",
+            side_effect=lambda: clock[0],
+        ):
+            with patch.object(driver, "read_battery", side_effect=OSError("read failed")):
+                batch = source.scan()
+                self.assertEqual(len(batch.results), 1)
+                endpoint_id = batch.results[0].endpoint.id
+                next_query, failures, _seen = source._query_schedule[endpoint_id]
+                self.assertEqual(failures, 1)
+                self.assertEqual(next_query - clock[0], 120.0)
+                self.assertEqual(batch.results[0].connection_state, ConnectionState.UNKNOWN)
+
+    def test_skipped_endpoint_remains_known_during_complete_hid_enumeration(self):
+        import tempfile
+        from pathlib import Path
+
+        from peripheral_battery_manager.device_manager import DeviceManager
+        from peripheral_battery_manager.services.polling import PollingService
+        from peripheral_battery_manager.storage.database import BatteryDatabase
+
+        source, driver = self._source_and_driver()
+        clock = [500.0]
+        with tempfile.TemporaryDirectory() as directory:
+            database = BatteryDatabase(Path(directory) / "history.db")
+            manager = DeviceManager()
+            service = PollingService(manager, database, (source,))
+            try:
+                with patch(
+                    "peripheral_battery_manager.drivers.windows_hid_source.time.monotonic",
+                    side_effect=lambda: clock[0],
+                ):
+                    with patch.object(
+                        driver, "read_battery",
+                        side_effect=lambda endpoint, _context: self._observation(endpoint),
+                    ):
+                        first = source.scan()
+                        service._apply_batch(first)
+                        endpoint_id = first.results[0].endpoint.id
+                        self.assertEqual(
+                            manager.get_endpoint(endpoint_id).connection_state,
+                            ConnectionState.CONNECTED,
+                        )
+
+                        skipped = source.scan()
+                        self.assertEqual(skipped.preserved_endpoint_ids, (endpoint_id,))
+                        service._apply_batch(skipped)
+                        self.assertEqual(
+                            manager.get_endpoint(endpoint_id).connection_state,
+                            ConnectionState.CONNECTED,
+                        )
+            finally:
+                service.close()
+
+
 
 
 if __name__ == "__main__":
