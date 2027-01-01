@@ -76,7 +76,6 @@ jobs:
   windows-build:
     name: Build Windows x64 runtime
     needs: tests
-    if: github.event_name != 'pull_request'
     runs-on: windows-latest
     timeout-minutes: 40
     steps:
@@ -144,6 +143,7 @@ jobs:
           Write-Host "SHA-256: $hash"
 
       - name: Upload Windows runtime, manifest and checksum
+        if: github.event_name != 'pull_request'
         uses: actions/upload-artifact@v7
         with:
           name: PBM-Windows-x64-${{ github.sha }}
