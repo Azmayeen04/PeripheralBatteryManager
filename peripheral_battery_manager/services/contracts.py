@@ -31,6 +31,8 @@ class PollBatch:
     results: Tuple[PollResult, ...] = field(default_factory=tuple)
     complete: bool = True
     diagnostics: Tuple[str, ...] = field(default_factory=tuple)
+    # Endpoints present in this complete enumeration whose active query was not due.
+    preserved_endpoint_ids: Tuple[str, ...] = field(default_factory=tuple)
 
     def __post_init__(self) -> None:
         if not self.source_id:
