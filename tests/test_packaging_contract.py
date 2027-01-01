@@ -136,6 +136,17 @@ class PackagingContractTests(unittest.TestCase):
         self.assertIn("build-manifest.json", build_job)
         self.assertIn(".zip.sha256", build_job)
 
+
+    def test_windows_builder_verifies_embedded_executable_version(self):
+        builder = (ROOT / "build" / "Build_PBM_Windows.ps1").read_text(encoding="utf-8")
+        version_info = (ROOT / "build" / "make_version_info.py").read_text(encoding="utf-8")
+        self.assertIn("[System.Diagnostics.FileVersionInfo]::GetVersionInfo($BuiltExe)", builder)
+        self.assertIn("$EmbeddedVersion.FileVersion -ne $AppVersion", builder)
+        self.assertIn("$EmbeddedVersion.ProductVersion -ne $AppVersion", builder)
+        self.assertIn("from peripheral_battery_manager import __version__", version_info)
+        self.assertIn("StringStruct('FileVersion', '{__version__}')", version_info)
+        self.assertIn("StringStruct('ProductVersion', '{__version__}')", version_info)
+
     def test_windows_build_dependencies_are_exactly_pinned(self):
         requirements = (ROOT / "build" / "requirements-windows.txt").read_text(encoding="utf-8")
         expected = {

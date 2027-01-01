@@ -138,6 +138,14 @@ if ($LASTEXITCODE -ne 0) { throw 'PyInstaller failed. Review the build output ab
 $BuiltExe = Join-Path $DistRoot $AppExeName
 if (-not (Test-Path -LiteralPath $BuiltExe)) { throw "Expected executable was not created: $BuiltExe" }
 
+# Verify the version resource embedded in the actual PE file, not only the
+# generated version-info source or the surrounding ZIP/manifest filenames.
+$EmbeddedVersion = [System.Diagnostics.FileVersionInfo]::GetVersionInfo($BuiltExe)
+if ($EmbeddedVersion.FileVersion -ne $AppVersion -or $EmbeddedVersion.ProductVersion -ne $AppVersion) {
+    throw "The executable version resource does not match PBM $AppVersion. FileVersion=$($EmbeddedVersion.FileVersion); ProductVersion=$($EmbeddedVersion.ProductVersion)."
+}
+Write-Host "Verified embedded executable FileVersion and ProductVersion: $AppVersion"
+
 # Run a no-hardware smoke check against the frozen executable. The version
 # itself is verified from the embedded Windows file metadata above.
 Write-Host 'Running the frozen executable no-hardware smoke check...'
