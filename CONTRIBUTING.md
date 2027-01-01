@@ -28,7 +28,7 @@ python -m compileall -q .
 xvfb-run -a python -X faulthandler -m unittest discover -s tests -v
 ```
 
-GUI tests need a desktop display. GitHub Actions runs the test suite on Python 3.13 and 3.14 under Xvfb. After both matrix jobs pass on a push to `main`, a version-tag push or a manual run, a Windows runner builds the x64 runtime and uploads the ZIP, build manifest and SHA-256 checksum as a workflow artifact. On version tags, CI also validates the artifact and creates or updates a draft GitHub Release; the draft is never published automatically.
+GUI tests need a desktop display. GitHub Actions runs the test suite on Python 3.13 and 3.14 under Xvfb for pull requests, pushes to `main`, version tags and manual runs. After both test jobs pass, a Windows runner builds the x64 runtime, runs the frozen-executable smoke check, and uploads the ZIP, build manifest and SHA-256 checksum. Pull-request artifacts are candidate builds for physical testing; they do not create releases. On version tags, CI validates the artifact and creates or updates a draft GitHub Release; the draft is never published automatically.
 
 ## Code and testing guidelines
 
@@ -53,7 +53,7 @@ Before a release:
 5. Test the same runtime ZIP on a second Windows PC.
 6. Check normal-use CPU and memory over a representative period; do not use Support-page or extended diagnostics as a substitute for normal-use measurements.
 7. Complete the third-party review for the exact Python, Tcl/Tk, wheel and native components included in the frozen executable. In particular, verify the LGPL requirements for the bundled `pystray` component and the selected HIDAPI licence.
-8. After acceptance, create a version tag on a commit already present on `main` and matching the application version, for example `v1.0.8`. GitHub rejects tags from other commits or with a mismatched version, then runs the tests and Windows build again, verifies the manifest and checksum, and creates a draft GitHub Release. Review the draft and its assets before publishing it manually. The draft-release job does not publish releases automatically.
+8. After acceptance, create a version tag on a commit already present on `main` and matching the application version, for example `v1.0.9`. GitHub rejects tags from other commits or with a mismatched version, then runs the tests and Windows build again, verifies the manifest and checksum, and creates a draft GitHub Release. Review the draft and its assets before publishing it manually. The draft-release job does not publish releases automatically.
 
 GitHub's automatically generated source archive is not the PBM runtime installer. The Actions artifact (and later the attached GitHub Release asset) is the ordinary user's download.
 

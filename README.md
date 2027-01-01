@@ -2,7 +2,7 @@
 
 Peripheral Battery Manager (PBM) is a local Windows application that monitors battery levels for supported mice, keyboards, headsets, controllers and the laptop itself. It provides a dashboard, system-tray display, battery history, notifications and optional Usage Insights.
 
-> **Version:** 1.0.8 source candidate. Native Windows build, installation and real-device validation are still required before this version should be treated as a final release.
+> **Version:** 1.0.9 source candidate. Native Windows installation and real-device validation are still required before this version should be treated as a final release.
 
 ## Features
 
@@ -22,7 +22,7 @@ Battery history, settings and Usage intervals are stored locally in the user's P
 
 The repository contains source code and build scripts, not a prebuilt executable. GitHub Actions handles the automated tests and Windows build so a maintainer does not need to build the installer on a personal computer.
 
-On pushes to `main`, version-tag pushes and manual workflow runs, GitHub first runs the full test suite on Python 3.13 and 3.14 under Ubuntu/Xvfb. Only after both test jobs pass does a Windows runner build the x64 application, run the builder's frozen-executable smoke check, create the minimal runtime ZIP and write a build manifest and SHA-256 checksum. The workflow uploads those files as the `PBM-Windows-x64-<commit>` artifact. On a `vX.Y.Z` tag pointing to a commit already on `main`, it also verifies that the tag matches the application version, validates the downloaded artifact and checksum, then creates or updates a **draft GitHub Release**. A maintainer must review and publish that draft manually; CI never publishes a public release automatically.
+On pull requests, pushes to `main`, version-tag pushes and manual workflow runs, GitHub first runs the full test suite on Python 3.13 and 3.14 under Ubuntu/Xvfb. Only after both test jobs pass does a Windows runner build the x64 application, run the builder's frozen-executable smoke check, create the minimal runtime ZIP and write a build manifest and SHA-256 checksum. The workflow uploads those files as the `PBM-Windows-x64-<commit>` artifact. Pull-request artifacts are test candidates only and do not create releases. On a `vX.Y.Z` tag pointing to a commit already on `main`, CI verifies that the tag matches the application version, validates the downloaded artifact and checksum, then creates or updates a **draft GitHub Release**. A maintainer must review and publish that draft manually; CI never publishes a public release automatically.
 
 To download it, open the repository's **Actions** tab, select the successful **PBM regression tests** run for the commit you want, and download the artifact from the run summary. You must be signed in with read access if the repository is private. Workflow artifacts expire after the configured 14-day retention period. Version tags create draft Releases with the installer, manifest and checksum; publish the draft only after Windows installation, device tests and third-party redistribution checks are accepted. GitHub's automatically generated source archive is not the PBM runtime installer.
 
@@ -51,4 +51,4 @@ PBM is designed to remain local, lightweight and conservative: preserving existi
 
 PBM original source code and PBM-created artwork are licensed under the [MIT License](LICENSE). Third-party dependencies retain their own licences; see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) and the `licenses/` directory.
 
-Version 1.0.8 remains a source candidate. Keep the repository private until GitHub Actions passes on both supported Python versions, the Windows build and installation are validated, and the exact third-party components inside the frozen Windows executable have been reviewed.
+Version 1.0.9 remains a source candidate. Do not create a release tag or publish a draft until GitHub Actions passes on both supported Python versions and the Windows build, the exact candidate is installed and physically tested on two Windows PCs, normal-use CPU and memory are measured, and redistribution requirements for the frozen executable's third-party components are reviewed.
