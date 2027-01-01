@@ -268,7 +268,9 @@ class PollingService:
 
     def _apply_batch_locked(self, batch: PollBatch) -> None:
         self._prune_history()
-        seen_endpoint_ids = set()
+        # A complete enumeration can intentionally skip a due-later reader query.
+        # Such endpoints are still physically present and must not be marked UNKNOWN.
+        seen_endpoint_ids = set(batch.preserved_endpoint_ids)
         endpoints_to_persist: dict[str, object] = {}
         observations_to_persist = []
         for diagnostic in batch.diagnostics:
