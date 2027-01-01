@@ -37,7 +37,7 @@ The cython-hidapi project explicitly offers a choice of three licences; PBM uses
 
 The frozen executable also incorporates the selected CPython runtime and may include Tcl/Tk, Pillow codec libraries and other native components from the actual Windows wheels. Their exact versions and applicable notices depend on the interpreter and wheel files used for that build. The Windows builder therefore writes a build manifest beside the runtime ZIP. That manifest records the Python version, platform, requirements-file hash and resolved installed package metadata without including local usernames or absolute paths.
 
-A complete public binary redistribution review is not finished until the actual Windows build manifest and frozen executable contents have been checked and all required Python, Tcl/Tk and native-library notices are included with the binary distribution. Keep the repository private until that review and the Windows validation are complete.
+A complete public binary redistribution review is not finished until the actual Windows build manifest and frozen executable contents have been checked and all required Python, Tcl/Tk and native-library notices are included with the binary distribution. This restriction applies to distributing the frozen Windows binary, not to publishing PBM's MIT-licensed source repository. The source repository may remain public; do not publish the binary release until this review and the required Windows validation are complete.
 
 ## Sources
 
