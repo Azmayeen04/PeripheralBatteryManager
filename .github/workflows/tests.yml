@@ -76,7 +76,6 @@ jobs:
   windows-build:
     name: Build Windows x64 runtime
     needs: tests
-    if: github.event_name != 'pull_request'
     runs-on: windows-latest
     timeout-minutes: 40
     steps:

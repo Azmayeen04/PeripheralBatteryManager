@@ -3,12 +3,20 @@ from __future__ import annotations
 import unittest
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
+from unittest.mock import patch
 
-from peripheral_battery_manager.drivers.known_hid import create_known_hid_registry
+from peripheral_battery_manager.drivers.known_hid import (
+    GAMESIR_REQUEST, AjazzAk820ProDriver, GameSirNova2Lite2GDriver,
+    VxeR1NKDriver, create_known_hid_registry, gamesir_valid, sonix_request,
+    sonix_valid, transact_path, vxe_request, vxe_valid,
+)
 from peripheral_battery_manager.drivers.windows_hid_source import WindowsHIDSource
 from peripheral_battery_manager.drivers.windows_bluetooth import build_bluetooth_results
 from peripheral_battery_manager.identity import bluetooth_identity
-from peripheral_battery_manager.models import ConnectionState, ConnectionType, DeviceKind
+from peripheral_battery_manager.models import (
+    BatteryObservation, BatteryQuality, ChargingState,
+    ConnectionState, ConnectionType, DeviceEndpoint, DeviceKind,
+)
 from peripheral_battery_manager.ui.dashboard import history_statistics
 
 
@@ -244,6 +252,368 @@ class USBHIDDiscoveryTests(unittest.TestCase):
         batch = source.scan()
         self.assertTrue(batch.complete)
         self.assertEqual(batch.results, ())
+
+
+
+class HIDQuerySchedulingTests(unittest.TestCase):
+    class FakeHID:
+        def enumerate(self):
+            return [{
+                "path": b"\\\\?\\HID#VID_373B&PID_1216&MI_02#7&VXE&0&0000",
+                "vendor_id": 0x373B,
+                "product_id": 0x1216,
+                "interface_number": 2,
+                "usage_page": 0xFF05,
+                "usage": 0x0001,
+                "bus_type": 0x01,
+                "product_string": "VXE R1 NK",
+                "manufacturer_string": "VXE",
+                "serial_number": "VXE-RECEIVER-TEST",
+            }]
+
+    def _source_and_driver(self):
+        registry = create_known_hid_registry()
+        driver = next(item for item in registry.all() if isinstance(item, VxeR1NKDriver))
+        return WindowsHIDSource(registry, hid_module=self.FakeHID()), driver
+
+    @staticmethod
+    def _observation(endpoint):
+        return BatteryObservation(
+            endpoint.device_id, endpoint.id, 88, ChargingState.DISCHARGING,
+            "vxe-r1-nk-2_4g", BatteryQuality.VERIFIED,
+        )
+
+    def test_successful_query_is_not_repeated_before_driver_minimum(self):
+        source, driver = self._source_and_driver()
+        clock = [100.0]
+        with patch(
+            "peripheral_battery_manager.drivers.windows_hid_source.time.monotonic",
+            side_effect=lambda: clock[0],
+        ):
+            with patch.object(
+                driver, "read_battery",
+                side_effect=lambda endpoint, _context: self._observation(endpoint),
+            ) as reader:
+                first = source.scan()
+                endpoint_id = first.results[0].endpoint.id
+                self.assertEqual(reader.call_count, 1)
+
+                immediate = source.scan()
+                self.assertEqual(immediate.results, ())
+                self.assertEqual(immediate.preserved_endpoint_ids, (endpoint_id,))
+                self.assertEqual(reader.call_count, 1)
+
+                clock[0] += 59
+                still_early = source.scan()
+                self.assertEqual(still_early.preserved_endpoint_ids, (endpoint_id,))
+                self.assertEqual(reader.call_count, 1)
+
+                clock[0] += 1
+                due = source.scan()
+                self.assertEqual(len(due.results), 1)
+                self.assertEqual(due.preserved_endpoint_ids, ())
+                self.assertEqual(reader.call_count, 2)
+
+    def test_failed_reads_back_off_exponentially_and_success_resets_failures(self):
+        source, driver = self._source_and_driver()
+        clock = [1000.0]
+        calls = []
+
+        def read(endpoint, _context):
+            calls.append(endpoint.id)
+            return None if len(calls) < 3 else self._observation(endpoint)
+
+        with patch(
+            "peripheral_battery_manager.drivers.windows_hid_source.time.monotonic",
+            side_effect=lambda: clock[0],
+        ):
+            with patch.object(driver, "read_battery", side_effect=read):
+                source.scan()
+                endpoint_id = next(iter(source._query_schedule))
+                next_query, failures, _seen = source._query_schedule[endpoint_id]
+                self.assertEqual(failures, 1)
+                self.assertEqual(next_query - clock[0], 120.0)
+
+                clock[0] = next_query - 1
+                skipped = source.scan()
+                self.assertEqual(skipped.preserved_endpoint_ids, (endpoint_id,))
+                self.assertEqual(len(calls), 1)
+
+                clock[0] += 1
+                source.scan()
+                next_query, failures, _seen = source._query_schedule[endpoint_id]
+                self.assertEqual(failures, 2)
+                self.assertEqual(next_query - clock[0], 240.0)
+
+                clock[0] = next_query
+                source.scan()
+                next_query, failures, _seen = source._query_schedule[endpoint_id]
+                self.assertEqual(failures, 0)
+                self.assertEqual(next_query - clock[0], 60.0)
+                self.assertEqual(len(calls), 3)
+
+    def test_repeated_failures_are_capped_at_thirty_minutes(self):
+        source, driver = self._source_and_driver()
+        clock = [50.0]
+        with patch(
+            "peripheral_battery_manager.drivers.windows_hid_source.time.monotonic",
+            side_effect=lambda: clock[0],
+        ):
+            with patch.object(driver, "read_battery", return_value=None) as reader:
+                last_delay = 0.0
+                for _ in range(7):
+                    source.scan()
+                    endpoint_id = next(iter(source._query_schedule))
+                    next_query, failures, _seen = source._query_schedule[endpoint_id]
+                    last_delay = next_query - clock[0]
+                    self.assertLessEqual(last_delay, 30 * 60)
+                    clock[0] = next_query
+
+                self.assertEqual(reader.call_count, 7)
+                self.assertEqual(failures, 7)
+                self.assertEqual(last_delay, 30 * 60)
+
+    def test_reader_exception_also_triggers_backoff(self):
+        source, driver = self._source_and_driver()
+        clock = [10.0]
+        with patch(
+            "peripheral_battery_manager.drivers.windows_hid_source.time.monotonic",
+            side_effect=lambda: clock[0],
+        ):
+            with patch.object(driver, "read_battery", side_effect=OSError("read failed")):
+                batch = source.scan()
+                self.assertEqual(len(batch.results), 1)
+                endpoint_id = batch.results[0].endpoint.id
+                next_query, failures, _seen = source._query_schedule[endpoint_id]
+                self.assertEqual(failures, 1)
+                self.assertEqual(next_query - clock[0], 120.0)
+                self.assertEqual(batch.results[0].connection_state, ConnectionState.UNKNOWN)
+
+    def test_skipped_endpoint_remains_known_during_complete_hid_enumeration(self):
+        import tempfile
+        from pathlib import Path
+
+        from peripheral_battery_manager.device_manager import DeviceManager
+        from peripheral_battery_manager.services.polling import PollingService
+        from peripheral_battery_manager.storage.database import BatteryDatabase
+
+        source, driver = self._source_and_driver()
+        clock = [500.0]
+        with tempfile.TemporaryDirectory() as directory:
+            database = BatteryDatabase(Path(directory) / "history.db")
+            manager = DeviceManager()
+            service = PollingService(manager, database, (source,))
+            try:
+                with patch(
+                    "peripheral_battery_manager.drivers.windows_hid_source.time.monotonic",
+                    side_effect=lambda: clock[0],
+                ):
+                    with patch.object(
+                        driver, "read_battery",
+                        side_effect=lambda endpoint, _context: self._observation(endpoint),
+                    ):
+                        first = source.scan()
+                        service._apply_batch(first)
+                        endpoint_id = first.results[0].endpoint.id
+                        self.assertEqual(
+                            manager.get_endpoint(endpoint_id).connection_state,
+                            ConnectionState.CONNECTED,
+                        )
+
+                        skipped = source.scan()
+                        self.assertEqual(skipped.preserved_endpoint_ids, (endpoint_id,))
+                        service._apply_batch(skipped)
+                        self.assertEqual(
+                            manager.get_endpoint(endpoint_id).connection_state,
+                            ConnectionState.CONNECTED,
+                        )
+            finally:
+                service.close()
+
+
+
+
+
+class KnownHIDProtocolContractTests(unittest.TestCase):
+    def test_vxe_request_and_response_validation(self):
+        expected = bytearray(64)
+        expected[0], expected[2], expected[5], expected[6], expected[7] = (
+            0x08, 0x72, 0x01, 0x07, 0x01
+        )
+        self.assertEqual(vxe_request(), bytes(expected))
+
+        reply = bytearray(10)
+        reply[0], reply[1], reply[5], reply[7] = 0x08, 0x72, 0x07, 100
+        self.assertTrue(vxe_valid(bytes(reply)))
+        reply[7] = 101
+        self.assertFalse(vxe_valid(bytes(reply)))
+        reply[7] = 100
+        reply[5] = 0x06
+        self.assertFalse(vxe_valid(bytes(reply)))
+        self.assertFalse(vxe_valid(bytes(reply[:9])))
+
+    def test_sonix_request_shape_checksum_and_response_header(self):
+        request = sonix_request()
+        self.assertEqual(len(request), 33)
+        self.assertEqual(request[:3], bytes((0x00, 0x20, 0x01)))
+        self.assertEqual(request[32], sum(request[1:32]) & 0xFF)
+        self.assertTrue(sonix_valid(bytes((0x20, 0x01, 0x00, 0x00))))
+        self.assertFalse(sonix_valid(bytes((0x20, 0x00, 0x00, 0x00))))
+        self.assertFalse(sonix_valid(bytes((0x20, 0x01, 0x00))))
+
+    def test_gamesir_request_and_report_validation_boundaries(self):
+        self.assertEqual(GAMESIR_REQUEST, bytes((0x00, 0x01, 0x01)))
+        reply = bytearray(19)
+        reply[0], reply[18] = 0x01, 100
+        self.assertTrue(gamesir_valid(bytes(reply)))
+        reply[18] = 0xFF
+        self.assertTrue(gamesir_valid(bytes(reply)))
+        reply[18] = 101
+        self.assertFalse(gamesir_valid(bytes(reply)))
+        reply[18] = 50
+        reply[0] = 0x02
+        self.assertFalse(gamesir_valid(bytes(reply)))
+        self.assertFalse(gamesir_valid(bytes(reply[:18])))
+
+    def test_vxe_driver_decodes_only_validated_percent_and_charge_state(self):
+        from peripheral_battery_manager.drivers.base import DriverContext
+
+        driver = VxeR1NKDriver()
+        endpoint = DeviceEndpoint(
+            id="vxe-endpoint", device_id="vxe-device",
+            connection_type=ConnectionType.WIRELESS_2_4_GHZ,
+            hardware_id="hid-sha256:test-vxe", vendor_id=0x373B,
+            product_id=0x1216, interface_number=2, usage_page=0xFF05, usage=0x0001,
+        )
+        reply = bytearray(10)
+        reply[0], reply[1], reply[3], reply[5], reply[7] = 0x08, 0x72, 0x3B, 0x07, 88
+        with patch(
+            "peripheral_battery_manager.drivers.known_hid.transact_path",
+            return_value=bytes(reply),
+        ) as transact:
+            observation = driver.read_battery(
+                endpoint, DriverContext(native_handles=(b"native-vxe-path",))
+            )
+        self.assertEqual(observation.level, 88)
+        self.assertEqual(observation.charging_state, ChargingState.CHARGING)
+        self.assertEqual(observation.quality, BatteryQuality.VERIFIED)
+        self.assertEqual(transact.call_args.args[0], b"native-vxe-path")
+        self.assertEqual(transact.call_args.args[1], vxe_request())
+
+    def test_ajazz_response_never_becomes_an_unverified_percentage(self):
+        from peripheral_battery_manager.drivers.base import DriverContext
+
+        driver = AjazzAk820ProDriver()
+        endpoint = DeviceEndpoint(
+            id="ajazz-endpoint", device_id="ajazz-device",
+            connection_type=ConnectionType.WIRELESS_2_4_GHZ,
+            hardware_id="hid-sha256:test-ajazz", vendor_id=0x0C45,
+            product_id=0xFDFD, interface_number=3, usage_page=0xFF60, usage=0x0061,
+        )
+        reply = bytes((0x20, 0x01, 0x00, 0x00))
+        with patch(
+            "peripheral_battery_manager.drivers.known_hid.transact_path",
+            return_value=reply,
+        ):
+            observation = driver.read_battery(
+                endpoint, DriverContext(native_handles=(b"native-ajazz-path",))
+            )
+        self.assertIsNone(observation.level)
+        self.assertEqual(observation.raw_value, 0)
+        self.assertEqual(observation.quality, BatteryQuality.UNKNOWN)
+
+    def test_gamesir_ff_marker_is_charging_without_a_fabricated_level(self):
+        from peripheral_battery_manager.drivers.base import DriverContext
+
+        driver = GameSirNova2Lite2GDriver()
+        endpoint = DeviceEndpoint(
+            id="gamesir-endpoint", device_id="gamesir-device",
+            connection_type=ConnectionType.WIRELESS_2_4_GHZ,
+            hardware_id="hid-sha256:test-gamesir", vendor_id=0x3537,
+            product_id=0x1098, usage_page=0xFF7A,
+        )
+        reply = bytearray(19)
+        reply[0], reply[18] = 0x01, 0xFF
+        with patch(
+            "peripheral_battery_manager.drivers.known_hid.transact_path",
+            return_value=bytes(reply),
+        ) as transact:
+            observation = driver.read_battery(
+                endpoint, DriverContext(native_handles=(b"native-gamesir-path",))
+            )
+        self.assertIsNone(observation.level)
+        self.assertEqual(observation.charging_state, ChargingState.CHARGING)
+        self.assertEqual(observation.raw_value, 0xFF)
+        self.assertEqual(transact.call_args.args[1], GAMESIR_REQUEST)
+
+        reply[18] = 45
+        with patch(
+            "peripheral_battery_manager.drivers.known_hid.transact_path",
+            return_value=bytes(reply),
+        ):
+            discharging = driver.read_battery(
+                endpoint, DriverContext(native_handles=(b"native-gamesir-path",))
+            )
+        self.assertEqual(discharging.level, 45)
+        self.assertEqual(discharging.charging_state, ChargingState.DISCHARGING)
+
+    def test_transact_path_preserves_native_path_and_closes_handle(self):
+        reply = bytes((0x08, 0x72, 0x00, 0x3B, 0x00, 0x07, 0x00, 88, 0x00, 0x00))
+
+        class FakeHandle:
+            def __init__(self):
+                self.path = None
+                self.nonblocking = []
+                self.read_calls = 0
+                self.writes = []
+                self.closed = False
+
+            def open_path(self, path):
+                self.path = path
+
+            def set_nonblocking(self, value):
+                self.nonblocking.append(value)
+
+            def read(self, _size, *_args):
+                self.read_calls += 1
+                return [] if self.read_calls == 1 else list(reply)
+
+            def write(self, data):
+                self.writes.append(data)
+                return len(data)
+
+            def close(self):
+                self.closed = True
+
+        handle = FakeHandle()
+        api = SimpleNamespace(device=lambda: handle)
+        result = transact_path(
+            b"native-hidapi-path", b"\x01\x02",
+            lambda payload: payload == reply, timeout=0.1, hid_module=api,
+        )
+        self.assertEqual(result, reply)
+        self.assertEqual(handle.path, b"native-hidapi-path")
+        self.assertEqual(handle.nonblocking, [1, 0])
+        self.assertEqual(handle.writes, [[0x01, 0x02]])
+        self.assertTrue(handle.closed)
+
+    def test_transact_path_closes_handle_when_open_fails(self):
+        class FakeHandle:
+            def __init__(self):
+                self.closed = False
+
+            def open_path(self, _path):
+                raise OSError("device unavailable")
+
+            def close(self):
+                self.closed = True
+
+        handle = FakeHandle()
+        api = SimpleNamespace(device=lambda: handle)
+        self.assertIsNone(
+            transact_path(b"native-path", b"\x01", lambda _reply: True, hid_module=api)
+        )
+        self.assertTrue(handle.closed)
 
 
 if __name__ == "__main__":

@@ -2,6 +2,15 @@
 
 Notable user-facing changes. Older development history is omitted; this file records the stable 1.0 series.
 
+## 1.0.9 — Peripheral-safe HID polling and regression hardening
+
+- Enforced each known HID reader's minimum query interval per endpoint, including when a manual refresh wakes the polling worker.
+- Added exponential retry backoff for repeated no-response and reader failures, capped at 30 minutes; a valid device response resets the failure count.
+- Preserved endpoints found during complete HID enumeration when their next active query is not due, preventing intentional skips from becoming false `UNKNOWN` states.
+- Added regression tests for polling cadence, retry recovery, known VXE/SONIX/GameSir protocol contracts, report validation, charging markers and HID handle cleanup.
+- Extended pull-request CI to build and smoke-test the native Windows x64 runtime and retain a candidate artifact for physical validation.
+- No new runtime dependencies, device protocols, configuration schema, database schema or UI features.
+
 ## 1.0.8 — Diagnostic capture timing correction and GitHub build pipeline
 
 - Fixed a floating-point deadline boundary that could retain one extra CPU, memory and activity sample after the requested extended-diagnostics duration.
