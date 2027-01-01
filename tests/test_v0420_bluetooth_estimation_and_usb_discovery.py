@@ -15,7 +15,7 @@ from peripheral_battery_manager.drivers.windows_bluetooth import build_bluetooth
 from peripheral_battery_manager.identity import bluetooth_identity
 from peripheral_battery_manager.models import (
     BatteryObservation, BatteryQuality, ChargingState,
-    ConnectionState, ConnectionType, Device, DeviceEndpoint, DeviceKind,
+    ConnectionState, ConnectionType, DeviceEndpoint, DeviceKind,
 )
 from peripheral_battery_manager.ui.dashboard import history_statistics
 
@@ -360,16 +360,18 @@ class HIDQuerySchedulingTests(unittest.TestCase):
             side_effect=lambda: clock[0],
         ):
             with patch.object(driver, "read_battery", return_value=None) as reader:
+                last_delay = 0.0
                 for _ in range(7):
                     source.scan()
                     endpoint_id = next(iter(source._query_schedule))
                     next_query, failures, _seen = source._query_schedule[endpoint_id]
-                    self.assertLessEqual(next_query - clock[0], 30 * 60)
+                    last_delay = next_query - clock[0]
+                    self.assertLessEqual(last_delay, 30 * 60)
                     clock[0] = next_query
 
                 self.assertEqual(reader.call_count, 7)
                 self.assertEqual(failures, 7)
-                self.assertEqual(next_query - (clock[0] - 30 * 60), 30 * 60)
+                self.assertEqual(last_delay, 30 * 60)
 
     def test_reader_exception_also_triggers_backoff(self):
         source, driver = self._source_and_driver()
@@ -612,8 +614,6 @@ class KnownHIDProtocolContractTests(unittest.TestCase):
             transact_path(b"native-path", b"\x01", lambda _reply: True, hid_module=api)
         )
         self.assertTrue(handle.closed)
-
-
 
 
 if __name__ == "__main__":
