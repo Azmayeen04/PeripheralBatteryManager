@@ -5,13 +5,17 @@ from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from peripheral_battery_manager.drivers.known_hid import VxeR1NKDriver, create_known_hid_registry
+from peripheral_battery_manager.drivers.known_hid import (
+    GAMESIR_REQUEST, AjazzAk820ProDriver, GameSirNova2Lite2GDriver,
+    VxeR1NKDriver, create_known_hid_registry, gamesir_valid, sonix_request,
+    sonix_valid, transact_path, vxe_request, vxe_valid,
+)
 from peripheral_battery_manager.drivers.windows_hid_source import WindowsHIDSource
 from peripheral_battery_manager.drivers.windows_bluetooth import build_bluetooth_results
 from peripheral_battery_manager.identity import bluetooth_identity
 from peripheral_battery_manager.models import (
     BatteryObservation, BatteryQuality, ChargingState,
-    ConnectionState, ConnectionType, DeviceKind,
+    ConnectionState, ConnectionType, Device, DeviceEndpoint, DeviceKind,
 )
 from peripheral_battery_manager.ui.dashboard import history_statistics
 
@@ -423,6 +427,191 @@ class HIDQuerySchedulingTests(unittest.TestCase):
                         )
             finally:
                 service.close()
+
+
+
+
+
+class KnownHIDProtocolContractTests(unittest.TestCase):
+    def test_vxe_request_and_response_validation(self):
+        expected = bytearray(64)
+        expected[0], expected[2], expected[5], expected[6], expected[7] = (
+            0x08, 0x72, 0x01, 0x07, 0x01
+        )
+        self.assertEqual(vxe_request(), bytes(expected))
+
+        reply = bytearray(10)
+        reply[0], reply[1], reply[5], reply[7] = 0x08, 0x72, 0x07, 100
+        self.assertTrue(vxe_valid(bytes(reply)))
+        reply[7] = 101
+        self.assertFalse(vxe_valid(bytes(reply)))
+        reply[7] = 100
+        reply[5] = 0x06
+        self.assertFalse(vxe_valid(bytes(reply)))
+        self.assertFalse(vxe_valid(bytes(reply[:9])))
+
+    def test_sonix_request_shape_checksum_and_response_header(self):
+        request = sonix_request()
+        self.assertEqual(len(request), 33)
+        self.assertEqual(request[:3], bytes((0x00, 0x20, 0x01)))
+        self.assertEqual(request[32], sum(request[1:32]) & 0xFF)
+        self.assertTrue(sonix_valid(bytes((0x20, 0x01, 0x00, 0x00))))
+        self.assertFalse(sonix_valid(bytes((0x20, 0x00, 0x00, 0x00))))
+        self.assertFalse(sonix_valid(bytes((0x20, 0x01, 0x00))))
+
+    def test_gamesir_request_and_report_validation_boundaries(self):
+        self.assertEqual(GAMESIR_REQUEST, bytes((0x00, 0x01, 0x01)))
+        reply = bytearray(19)
+        reply[0], reply[18] = 0x01, 100
+        self.assertTrue(gamesir_valid(bytes(reply)))
+        reply[18] = 0xFF
+        self.assertTrue(gamesir_valid(bytes(reply)))
+        reply[18] = 101
+        self.assertFalse(gamesir_valid(bytes(reply)))
+        reply[18] = 50
+        reply[0] = 0x02
+        self.assertFalse(gamesir_valid(bytes(reply)))
+        self.assertFalse(gamesir_valid(bytes(reply[:18])))
+
+    def test_vxe_driver_decodes_only_validated_percent_and_charge_state(self):
+        from peripheral_battery_manager.drivers.base import DriverContext
+
+        driver = VxeR1NKDriver()
+        endpoint = DeviceEndpoint(
+            id="vxe-endpoint", device_id="vxe-device",
+            connection_type=ConnectionType.WIRELESS_2_4_GHZ,
+            hardware_id="hid-sha256:test-vxe", vendor_id=0x373B,
+            product_id=0x1216, interface_number=2, usage_page=0xFF05, usage=0x0001,
+        )
+        reply = bytearray(10)
+        reply[0], reply[1], reply[3], reply[5], reply[7] = 0x08, 0x72, 0x3B, 0x07, 88
+        with patch(
+            "peripheral_battery_manager.drivers.known_hid.transact_path",
+            return_value=bytes(reply),
+        ) as transact:
+            observation = driver.read_battery(
+                endpoint, DriverContext(native_handles=(b"native-vxe-path",))
+            )
+        self.assertEqual(observation.level, 88)
+        self.assertEqual(observation.charging_state, ChargingState.CHARGING)
+        self.assertEqual(observation.quality, BatteryQuality.VERIFIED)
+        self.assertEqual(transact.call_args.args[0], b"native-vxe-path")
+        self.assertEqual(transact.call_args.args[1], vxe_request())
+
+    def test_ajazz_response_never_becomes_an_unverified_percentage(self):
+        from peripheral_battery_manager.drivers.base import DriverContext
+
+        driver = AjazzAk820ProDriver()
+        endpoint = DeviceEndpoint(
+            id="ajazz-endpoint", device_id="ajazz-device",
+            connection_type=ConnectionType.WIRELESS_2_4_GHZ,
+            hardware_id="hid-sha256:test-ajazz", vendor_id=0x0C45,
+            product_id=0xFDFD, interface_number=3, usage_page=0xFF60, usage=0x0061,
+        )
+        reply = bytes((0x20, 0x01, 0x00, 0x00))
+        with patch(
+            "peripheral_battery_manager.drivers.known_hid.transact_path",
+            return_value=reply,
+        ):
+            observation = driver.read_battery(
+                endpoint, DriverContext(native_handles=(b"native-ajazz-path",))
+            )
+        self.assertIsNone(observation.level)
+        self.assertEqual(observation.raw_value, 0)
+        self.assertEqual(observation.quality, BatteryQuality.UNKNOWN)
+
+    def test_gamesir_ff_marker_is_charging_without_a_fabricated_level(self):
+        from peripheral_battery_manager.drivers.base import DriverContext
+
+        driver = GameSirNova2Lite2GDriver()
+        endpoint = DeviceEndpoint(
+            id="gamesir-endpoint", device_id="gamesir-device",
+            connection_type=ConnectionType.WIRELESS_2_4_GHZ,
+            hardware_id="hid-sha256:test-gamesir", vendor_id=0x3537,
+            product_id=0x1098, usage_page=0xFF7A,
+        )
+        reply = bytearray(19)
+        reply[0], reply[18] = 0x01, 0xFF
+        with patch(
+            "peripheral_battery_manager.drivers.known_hid.transact_path",
+            return_value=bytes(reply),
+        ) as transact:
+            observation = driver.read_battery(
+                endpoint, DriverContext(native_handles=(b"native-gamesir-path",))
+            )
+        self.assertIsNone(observation.level)
+        self.assertEqual(observation.charging_state, ChargingState.CHARGING)
+        self.assertEqual(observation.raw_value, 0xFF)
+        self.assertEqual(transact.call_args.args[1], GAMESIR_REQUEST)
+
+        reply[18] = 45
+        with patch(
+            "peripheral_battery_manager.drivers.known_hid.transact_path",
+            return_value=bytes(reply),
+        ):
+            discharging = driver.read_battery(
+                endpoint, DriverContext(native_handles=(b"native-gamesir-path",))
+            )
+        self.assertEqual(discharging.level, 45)
+        self.assertEqual(discharging.charging_state, ChargingState.DISCHARGING)
+
+    def test_transact_path_preserves_native_path_and_closes_handle(self):
+        reply = bytes((0x08, 0x72, 0x00, 0x3B, 0x00, 0x07, 0x00, 88, 0x00, 0x00))
+
+        class FakeHandle:
+            def __init__(self):
+                self.path = None
+                self.nonblocking = []
+                self.read_calls = 0
+                self.writes = []
+                self.closed = False
+
+            def open_path(self, path):
+                self.path = path
+
+            def set_nonblocking(self, value):
+                self.nonblocking.append(value)
+
+            def read(self, _size, *_args):
+                self.read_calls += 1
+                return [] if self.read_calls == 1 else list(reply)
+
+            def write(self, data):
+                self.writes.append(data)
+                return len(data)
+
+            def close(self):
+                self.closed = True
+
+        handle = FakeHandle()
+        api = SimpleNamespace(device=lambda: handle)
+        result = transact_path(
+            b"native-hidapi-path", b"\x01\x02",
+            lambda payload: payload == reply, timeout=0.1, hid_module=api,
+        )
+        self.assertEqual(result, reply)
+        self.assertEqual(handle.path, b"native-hidapi-path")
+        self.assertEqual(handle.nonblocking, [1, 0])
+        self.assertEqual(handle.writes, [[0x01, 0x02]])
+        self.assertTrue(handle.closed)
+
+    def test_transact_path_closes_handle_when_open_fails(self):
+        class FakeHandle:
+            def __init__(self):
+                self.closed = False
+
+            def open_path(self, _path):
+                raise OSError("device unavailable")
+
+            def close(self):
+                self.closed = True
+
+        handle = FakeHandle()
+        api = SimpleNamespace(device=lambda: handle)
+        self.assertIsNone(
+            transact_path(b"native-path", b"\x01", lambda _reply: True, hid_module=api)
+        )
+        self.assertTrue(handle.closed)
 
 
 
